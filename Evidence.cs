@@ -5,11 +5,11 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 namespace Aether {
 public class Clip {
- public string Id,Owner,Sign,Dept,Title;public long Time;public int Size,Seconds;public bool Sound;
- public const int Slice=120000,Max=32000000;
+ public string UploadKey;public string Id,Owner,Sign,Dept,Title;public long Time;public int Size,Seconds;public bool Sound;
+ public const int Slice=120000,FastSlice=720000,Max=32000000;
 }
 public partial class Engine {
- class PendingClip {public Clip Item; public Session User;public int Written;}
+ class PendingClip {public Clip Item; public Session User;public int Written,Block;}
  Dictionary<string,PendingClip> staging=new Dictionary<string,PendingClip>();
  bool Review(Member m,Clip c){return !Wire.Civil(m)&&(m.Name==c.Owner||Wire.Admin(m)||m.Role=="Supervisor"&&m.Department==c.Dept);}
  long checkpoint;
@@ -79,34 +79,56 @@ public partial class Engine {
    foreach(var stale in staging.Where(p=>p.Value.Item.Time<Wire.Now-900).ToList()){
     File.Delete(file(stale.Key)+".part");staging.Remove(stale.Key);
    }
-   Check(staging.Count<40&&!staging.Values.Any(p=>p.User==s),"Upload already in progress. Retry later.");
+   bool resumable=!string.IsNullOrEmpty(r.Key);
+   if(resumable){
+    Check(Guid.TryParseExact(r.Key,"N",out _),"Invalid recording reference.");
+    var saved=B.Clips.FirstOrDefault(c=>c.Owner==m.Name&&c.UploadKey==r.Key);
+    if(saved!=null){
+     Check(saved.Dept==s.Dept&&saved.Sign==s.Sign&&saved.Size==r.Rev,"Recording details changed.");
+     return new Reply{View=Wire.Copy(Snapshot(m)),Info=saved.Id,UploadOffset=saved.Size};
+    }
+    var prior=staging.Values.FirstOrDefault(v=>v.Item.UploadKey==r.Key&&v.Item.Owner==m.Name);
+    if(prior!=null){
+     Check(prior.Item.Sign==s.Sign&&prior.Item.Dept==s.Dept&&prior.Item.Size==r.Rev,"Recording details changed.");
+     prior.User=s;
+     return new Reply{Info=prior.Item.Id,UploadOffset=prior.Written,BlockSize=prior.Block};
+    }
+   }
+   foreach(var old in staging.Where(v=>v.Value.User==s).ToList()){File.Delete(file(old.Key)+".part");staging.Remove(old.Key);}
+   Check(staging.Count<40,"Too many uploads. Try again shortly.");
    Check(r.Rev>=12&&r.Rev<=Clip.Max&&r.Priority>0&&r.Priority<=65,"Clip outside size or time limits.");
    Check(new DriveInfo(Path.GetPathRoot(folder)).AvailableFreeSpace>150000000L+(staging.Count+1)*Clip.Max&&B.Clips.Where(x=>x.Owner==m.Name).Sum(x=>(long)x.Size)+r.Rev<2000000000L,"Bodycam storage full.");
-   var c=new Clip{Id=Guid.NewGuid().ToString("N"),Owner=m.Name,Sign=s.Sign,Dept=s.Dept,Time=Wire.Now,Size=r.Rev,Title=Required(r.Text,90),Seconds=r.Priority,Sound=r.Value=="sound"};
-   staging[c.Id]=new PendingClip{Item=c,User=s};return new Reply{Info=c.Id};
+   var c=new Clip{UploadKey=r.Key,Id=Guid.NewGuid().ToString("N"),Owner=m.Name,Sign=s.Sign,Dept=s.Dept,Time=Wire.Now,Size=r.Rev,Title=Required(r.Text,90),Seconds=r.Priority,Sound=r.Value=="sound"};
+   int block=resumable?Clip.FastSlice:Clip.Slice;
+   staging[c.Id]=new PendingClip{Item=c,User=s,Block=block};return new Reply{Info=c.Id,BlockSize=block};
   }
   PendingClip p;
   Check(staging.TryGetValue(r.Id??"",out p)&&s==p.User,"Upload expired.");
   var item=p.Item;string tmp=file(item.Id)+".part";
   if(r.Op=="clipAbort"){File.Delete(tmp);staging.Remove(item.Id);return new Reply();}
   if(r.Op=="clipPart"){
-   Check(p.Written==r.Rev&&r.Value!=null&&r.Value.Length<=160000,"Unexpected recording block.");
-   var bytes=Convert.FromBase64String(r.Value);
-   Check(bytes.Length==Math.Min(Clip.Slice,item.Size-r.Rev)&&bytes.Length>0,"Incorrect recording length.");
-   using(var f=new FileStream(tmp,FileMode.Append,FileAccess.Write,FileShare.None))f.Write(bytes,0,bytes.Length);
+   Check(p.Written==r.Rev&&r.Value!=null&&r.Value.Length<=p.Block*4/3,"Unexpected recording block.");
+   var bytes=Convert.FromBase64String(r.Value.Replace('_','/'));
+   Check(bytes.Length==Math.Min(p.Block,item.Size-r.Rev)&&bytes.Length>0,"Incorrect recording length.");
+   using(var f=new FileStream(tmp,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None)){
+    Check(f.Length>=p.Written,"Incomplete temporary file.");
+    f.SetLength(p.Written);f.Position=p.Written;f.Write(bytes,0,bytes.Length);
+   }
    p.Written+=bytes.Length;return new Reply();
   }
   Check(r.Op=="clipFinish"&&p.Written==item.Size,"Incomplete recording.");
   using(var input=File.OpenRead(tmp))Film.Validate(input);
-  File.Move(tmp,file(item.Id));
+  File.Move(tmp,file(item.Id));staging.Remove(item.Id);
 #if CLOUD
   SnapshotStore.Store(file(item.Id));
 #endif
-  staging.Remove(item.Id);B.Clips.Add(item);
-  Log(m.Name,"ADMIN","","Recording saved",item.Dept+" / "+item.Sign+" / "+item.Id);Save();
+  B.Clips.Add(item);
+  try{Log(m.Name,"ADMIN","","Recording saved",item.Dept+" / "+item.Sign+" / "+item.Id);Save();}
+  catch{B.Clips.Remove(item);throw;}
   return new Reply{View=Wire.Copy(Snapshot(m)),Info="Recording saved."};
  }
 }
 }
+
 
 

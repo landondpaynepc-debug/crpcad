@@ -31,12 +31,12 @@ app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.3",storage=S
 app.MapPost("/cad",async (HttpContext ctx)=>{
  var req=ctx.Request;
  ctx.Response.Headers["Cache-Control"]="no-store";
- if(!req.HasJsonContentType()||req.ContentLength is null or <1 or >262144)return Results.BadRequest();
+ if(!req.HasJsonContentType()||req.ContentLength is null or <1 or >1050000)return Results.BadRequest();
  using var input=new MemoryStream();
  await req.Body.CopyToAsync(input);
  Request r;
  try{r=Wire.Read<Request>(input.ToArray());}catch{return Results.BadRequest();}
- if(r==null||input.Length>16384&&r.Op!="voice"&&r.Op!="clipPart"&&r.Op!="logo")return Results.BadRequest();
+ if(r==null||input.Length>262144&&r.Op!="clipPart"||input.Length>16384&&r.Op!="voice"&&r.Op!="clipPart"&&r.Op!="logo")return Results.BadRequest();
  bool auth=r.Op=="signUp"||r.Op=="signIn";
  if(auth&&!hashing.Wait(0))return Results.StatusCode(429);
  try{
@@ -47,6 +47,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+
 
 
 
