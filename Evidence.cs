@@ -12,15 +12,53 @@ public partial class Engine {
  class PendingClip {public Clip Item; public Session User;public int Written;}
  Dictionary<string,PendingClip> staging=new Dictionary<string,PendingClip>();
  bool Review(Member m,Clip c){return !Wire.Civil(m)&&(m.Name==c.Owner||Wire.Admin(m)||m.Role=="Supervisor"&&m.Department==c.Dept);}
+ long checkpoint;
+ void RestoreShifts(){
+  db.Shifts??=new List<ShiftEntry>();
+  foreach(var entry in db.Shifts.Where(i=>i.End==0)){entry.End=entry.Seen;Log(entry.User,entry.Department,"","Clock out","Host restart / "+entry.Callsign);}
+  checkpoint=Wire.Now;
+ }
+ ShiftEntry ActiveShift(Session session)=>session.ShiftStart==0?null:db.Shifts.LastOrDefault(i=>i.End==0&&i.User==session.Name&&i.Start==session.ShiftStart);
+ long FinishShift(Session session,string reason,bool stale=false){
+  var shift=ActiveShift(session);session.Sign=session.Dept="";session.ShiftStart=0;
+  if(shift==null)return 0;
+  shift.End=stale?shift.Seen:Math.Max(Wire.Now,shift.Start);
+  Log(shift.User,shift.Department,"","Clock out",shift.Callsign+" / "+reason+" / "+(shift.End-shift.Start)+" s");
+  return shift.End-shift.Start;
+ }
+ void Heartbeat(Session session){
+  var now=Wire.Now;bool changed=false;
+  foreach(var pair in Sessions.Where(x=>x.Value.ShiftStart>0).ToArray()){
+   var entry=ActiveShift(pair.Value);
+   if(entry==null||entry.Seen+120<now||pair.Value.Until<now){
+    FinishShift(pair.Value,"Connection ended",true);Sessions.Remove(pair.Key);changed=true;
+   }else if(pair.Value==session)entry.Seen=now;
+  }
+  if(changed||session.ShiftStart!=0&&now-checkpoint>=60){Save();checkpoint=now;}
+ }
+ Reply Ranking(Member m,Request r){
+  Check(!Wire.Civil(m),"Staff leaderboard only.");Limit("leader:"+m.Name,25);
+  long now=Wire.Now,cutoff=r.Value=="week"?now-604800:0;
+  var records=db.Shifts.Where(x=>x.Start<=now&&(x.End==0||x.End>=cutoff)&&(r.Agency==""||r.Agency==null||x.Department==r.Agency));
+  var totals=records.GroupBy(i=>i.User).Select(g=>new ShiftTotal{Name=g.Key,Shifts=g.Count(),Active=g.Any(i=>i.End==0),Seconds=g.Sum(i=>Math.Max(0,(i.End==0?now:i.End)-Math.Max(i.Start,cutoff)))}).OrderByDescending(t=>t.Seconds).ThenBy(t=>t.Name).ToArray();
+  return new Reply{Ranking=totals};
+ }
  Reply Evidence(Member m,Session s,Request r){
   Check(!Wire.Civil(m),"Staff sign-in required.");
+  if(r.Op=="leaderboard")return Ranking(m,r);
+  if(r.Op=="clockOut"){
+   Check(s.ShiftStart>0,"No active shift.");long elapsed=FinishShift(s,"Member clocked out");Save();return new Reply{Elapsed=elapsed};
+  }
   if(r.Op=="duty"){
+   Check(!Sessions.Values.Any(other=>other.Name==m.Name&&other.ShiftStart>0),"Already clocked in. Sign out of the other session or wait two minutes after disconnecting.");
    Limit("shift:"+m.Name,20);
    var id=Required(r.Unit,12).ToUpperInvariant();
    Check(Regex.IsMatch(id,@"^[A-Z0-9][A-Z0-9\- ]{0,11}$"),"Enter a callsign using letters, numbers, spaces or hyphens.");
    Check(Wire.Dept(m,Choose(r.Agency,Wire.Agencies)),"Department access required.");
    Check(!Sessions.Values.Any(other=>other.Name!=m.Name&&other.Until>Wire.Now&&other.Sign==id),"Callsign already in use.");
-   s.Sign=id;s.Dept=r.Agency;Log(m.Name,s.Dept,"","Shift sign-on",id);Save();return new Reply{Info=id};
+   s.Sign=id;s.Dept=r.Agency;s.ShiftStart=Wire.Now;
+   db.Shifts.Add(new ShiftEntry{User=m.Name,Department=s.Dept,Callsign=id,Start=s.ShiftStart,Seen=s.ShiftStart});
+   Log(m.Name,s.Dept,"","Shift sign-on",id);Save();return new Reply{Info=id,ShiftStart=s.ShiftStart};
   }
   if(B.Clips==null)B.Clips=new List<Clip>();
   var folder=Path.Combine(Path.GetDirectoryName(path),"Bodycam");
@@ -70,4 +108,5 @@ public partial class Engine {
  }
 }
 }
+
 

@@ -52,7 +52,10 @@ public class Board {
  public List<Policy> Rules=new List<Policy>();
  public Member Me; public bool SecondFactor;
 }
+public class ShiftEntry {public string User,Department,Callsign;public long Start,Seen,End;}
+public class ShiftTotal {public string Name; public long Seconds;public int Shifts;public bool Active;}
 public class Database {
+ public List<ShiftEntry> Shifts=new List<ShiftEntry>();
  public List<Unit> Parked,PriorInventory;
  public List<Anchor> Anchors;
  public int Revision;
@@ -61,7 +64,7 @@ public class Request {public Community Server;public string Email="",Account="";
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
-public class Reply {public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
+public class Reply {public long ShiftStart,Elapsed;public ShiftTotal[] Ranking;public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
 public static class Wire {
  public static byte[] Write<T>(T obj){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,obj);return s.ToArray();}}
  public static T Read<T>(byte[] data){using(var s=new MemoryStream(data))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(s);}
@@ -110,7 +113,7 @@ public static class Wire {
  }
 }
 class Reject:Exception {public Reject(string s):base(s){}}
-class Session {public string Sign="",Dept="";public string Name;public long Until;}
+class Session {public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
 public partial class Engine:IDisposable {
  readonly object gate=new object();
  readonly Dictionary<string,Session> Sessions=new Dictionary<string,Session>();
@@ -129,6 +132,7 @@ public partial class Engine:IDisposable {
   try{
    if(File.Exists(path)){db=Wire.Read<Database>(File.ReadAllBytes(path));Check(db.Data!=null&&db.Users!=null,"Invalid database.");}
    else{Check(!File.Exists(path+".bak"),"Database missing. Restore backup first.");db=new Database();Seed(sandbox);Save();}
+   RestoreShifts();
    if(!practice){
     if(db.PriorInventory==null&&B.Units.Count>0&&File.Exists(path))File.Copy(path,Path.Combine(folder,"before-roster-upgrade-"+Guid.NewGuid().ToString("N")+".json"),false);
     PrepareFeed();
@@ -217,7 +221,7 @@ public partial class Engine:IDisposable {
   while(q.Count>0&&q.Peek()<Wire.Now-60)q.Dequeue();
   Check(q.Count<count,"Too many attempts. Wait a minute and try again.");q.Enqueue(Wire.Now);
  }
- void Revoke(string name){foreach(var k in Sessions.Where(a=>a.Value.Name==name).Select(a=>a.Key).ToList())Sessions.Remove(k);}
+ void Revoke(string name){foreach(var k in Sessions.Where(a=>a.Value.Name==name).Select(a=>a.Key).ToList()){FinishShift(Sessions[k],"Access revoked");Sessions.Remove(k);}}
  Reply Auth(Request r,string ip){
   string n=Name(r.Name);Check(r.Pass!=null&&r.Pass.Length>=10&&r.Pass.Length<=128,"Use a password of 10–128 characters.");
   string salt;Credential cred;
@@ -247,6 +251,7 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
 
 
 

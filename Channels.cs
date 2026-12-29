@@ -74,10 +74,11 @@ public partial class Engine {
    Check(pending.TryGetValue(r.Token,out item)&&item.Item2>=Wire.Now,"Enrollment expired. Start again.");
    cred.LastCode=Verify(item.Item1,r.Code,0);cred.Seed=item.Item1;pending.Remove(r.Token);
   }
-  foreach(var k in Sessions.Where(x=>x.Value.Name==m.Name&&x.Key!=r.Token).Select(x=>x.Key).ToList())Sessions.Remove(k);
+  foreach(var k in Sessions.Where(x=>x.Value.Name==m.Name&&x.Key!=r.Token).Select(x=>x.Key).ToList()){FinishShift(Sessions[k],"Security settings changed");Sessions.Remove(k);}
   Log(m.Name,"ADMIN","","Security",cred.Seed==null?"Authenticator disabled":"Authenticator activated");Save();
   return new Reply{View=Wire.Copy(Snapshot(m)),Info="Security settings updated."};
  }
 }
 }
+
 

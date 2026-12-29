@@ -49,8 +49,11 @@
     Session session;
     if(!Sessions.TryGetValue(r.Token??"",out session)||session.Until<Wire.Now)return new Reply{Error="Session ended. Sign in again.",Expired=true};
     var m=db.Users.First(candidate=>candidate.User.Name==session.Name).User;Check(m.State=="Active","Account inactive.");
-    if(r.Op=="logout"){Sessions.Remove(r.Token);return new Reply();}
-    if(r.Op=="duty"||r.Op.StartsWith("clip"))return Evidence(m,session,r);
+    Heartbeat(session);
+    if(!Sessions.ContainsKey(r.Token))return new Reply{Expired=true,Error="Shift ended after disconnect. Sign in again."};
+    if(r.Op=="logout"){if(session.ShiftStart>0){FinishShift(session,"Signed out");Save();}Sessions.Remove(r.Token);return new Reply();}
+    if(community!=null&&(r.Op=="voice"||r.Op=="radio"))Check(session.ShiftStart>0,"Clock in before transmitting.");
+    if(r.Op=="duty"||r.Op=="clockOut"||r.Op=="leaderboard"||r.Op.StartsWith("clip"))return Evidence(m,session,r);
     PurgeAudio();if(r.Op=="audio")return Receive(m,r);if(r.Op=="enroll"||r.Op=="confirm"||r.Op=="unenroll")return Security(m,r);
     if(!Wire.Civil(m)||r.Op=="create")SyncRoster();
     Tick();
@@ -220,6 +223,7 @@
  }
 }
 }
+
 
 
 

@@ -14,7 +14,7 @@ var key=Environment.GetEnvironmentVariable("AETHER_SETUP_KEY");
 if(key==null||key.Length<32)throw new Exception("Owner setup token is required.");
 Directory.CreateDirectory(root);
 SnapshotStore.Restore(root);
-Console.WriteLine("Aether 17.2.1 database ready = "+SnapshotStore.Persistent);
+Console.WriteLine("Aether 17.2.2 database ready = "+SnapshotStore.Persistent);
 using var engine=new Hub(root,key);
 var probe=new GameFeed();
 probe.Read(out _,out _,out _);
@@ -25,9 +25,9 @@ _ = Task.Run(async ()=>{
  catch{Console.WriteLine("ERLC postal map unavailable");}
 });
 var hashing=new SemaphoreSlim(4);
-app.MapGet("/updates",()=>Results.Json(new {Version="17.2.1",Sha256=Environment.GetEnvironmentVariable("AETHER_RELEASE_SHA256")??""}));
-app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.1 | Open the Windows tablet to sign in."));
-app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.1",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
+app.MapGet("/updates",()=>Results.Json(new {Version="17.2.2",Sha256=Environment.GetEnvironmentVariable("AETHER_RELEASE_SHA256")??""}));
+app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.2 | Open the Windows tablet to sign in."));
+app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.2",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
 app.MapPost("/cad",async (HttpContext ctx)=>{
  var req=ctx.Request;
  ctx.Response.Headers["Cache-Control"]="no-store";
@@ -47,6 +47,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+
 
 
 

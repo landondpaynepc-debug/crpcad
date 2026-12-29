@@ -13,7 +13,7 @@ public class DirectoryData {
  public List<Community> Worlds=new();
 }
 public partial class Engine {
- internal void LogoutMember(string name){lock(gate)Revoke(name);}
+ internal void LogoutMember(string name){lock(gate){bool active=Sessions.Values.Any(s=>s.Name==name&&s.ShiftStart!=0);Revoke(name);if(active)Save();}}
  internal Member SignedIn(string token){
   lock(gate){if(!Sessions.TryGetValue(token,out var session)||session.Until<Wire.Now)return null;return db.Users.First(x=>x.User.Name==session.Name).User;}
  }
@@ -228,6 +228,7 @@ public sealed class Hub:IDisposable {
  public void Dispose(){foreach(var e in engines.Values)e.Dispose();}
 }
 }
+
 
 
 
