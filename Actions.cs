@@ -4,7 +4,7 @@
   b.SecondFactor=!String.IsNullOrEmpty(db.Users.First(v=>v.User.Name==m.Name).Seed);if(admin)b.Members=db.Users.Select(candidate=>candidate.User).ToList();
   var visible=B.Calls.Where(c=>Wire.See(m,c)).ToList();
   b.Calls=visible.Where(c=>c.Closed==0).Concat(visible.Where(c=>c.Closed!=0).OrderByDescending(c=>c.Closed).Take(300)).ToList();
-  b.Records=B.Records.Where(x=>civ?x.Agency=="CIV"&&x.Owner==m.Name:Wire.Dept(m,x.Agency)||(x.Agency=="CIV"&&(m.Department=="PD"||m.Department=="SO"))).ToList();
+  b.Records=B.Records.Where(x=>civ?x.Agency=="CIV"&&x.Owner==m.Name:x.Type!="Hearing"&&(Wire.Dept(m,x.Agency)||(x.Agency=="CIV"&&(m.Department=="PD"||m.Department=="SO")))).ToList();
   if(civ){
    b.Calls=b.Calls.Select(c=>new Incident{Id=c.Id,Time=c.Time,Agency=c.Agency,Address=c.Address,Kind=c.Kind,Detail=c.Detail,Dispatched=c.Dispatched,Closed=c.Closed}).ToList();
    return b;
@@ -50,6 +50,11 @@
     if(!Sessions.TryGetValue(r.Token??"",out session)||session.Until<Wire.Now)return new Reply{Error="Session ended. Sign in again.",Expired=true};
     var m=db.Users.First(candidate=>candidate.User.Name==session.Name).User;Check(m.State=="Active","Account inactive.");
     Heartbeat(session);
+    if(r.Op=="idPhoto"){
+     var person=B.Records.FirstOrDefault(i=>i.Id==r.Id&&i.Agency=="CIV"&&i.Type=="Character"&&i.HasPhoto);
+     Check(person!=null&&(Wire.Civil(m)?person.Owner==m.Name:Wire.Admin(m)||m.Department=="PD"||m.Department=="SO")&&person.Revision==r.Rev&&Sessions.ContainsKey(r.Token),"Photo unavailable.");
+     return new Reply{Info=db.IdPhotos?[person.Id]??""};
+    }
     if(!Sessions.ContainsKey(r.Token))return new Reply{Expired=true,Error="Shift ended after disconnect. Sign in again."};
     if(r.Op=="logout"){if(session.ShiftStart>0){FinishShift(session,"Signed out");Save();}Sessions.Remove(r.Token);return new Reply();}
     if(community!=null&&(r.Op=="voice"||r.Op=="radio"))Check(session.ShiftStart>0,"Clock in before transmitting.");
@@ -85,6 +90,20 @@
   var licenses=Wire.LicenseTypes.Where(input.Contains).Select(t=>Wire.Permits(person).FirstOrDefault(i=>i.Type==t)??new CivilPermit{
     Type=t,Number="RP-"+Wire.LicenseCodes[Array.IndexOf(Wire.LicenseTypes,t)]+"-"+Guid.NewGuid().ToString("N").Substring(0,10).ToUpperInvariant(),Issued=Wire.Now
   }).ToArray();
+  if(r.Identity!=null){
+   Check(r.Identity.Length==13&&r.Identity.All(v=>v!=null&&v.Length<=90&&!v.Any(char.IsControl)),"Check character information.");
+   Check(r.Identity[3]==""||DateTime.TryParseExact(r.Identity[3],"MM/dd/yyyy",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out _),"Use MM/DD/YYYY for birth date.");
+   Check(!r.Identity.Any(x=>Regex.IsMatch(x,@"^\d{3}-\d{2}-\d{4}$")),"Use fictional character information only.");
+  }
+  if(r.Photo!=null){
+   db.IdPhotos??=new();
+   if(r.Photo.Length>0){
+    Check(r.Photo.Length==85336&&Regex.IsMatch(r.Photo,@"\A[A-Za-z0-9+/]+==\z")&&Convert.FromBase64String(r.Photo).Length==64000,"Invalid ID image.");
+    Check(person.HasPhoto||B.Records.Count(i=>i.HasPhoto&&i.Owner==person.Owner)<12,"Maximum of twelve uploaded character photos per account.");
+    db.IdPhotos[person.Id]=r.Photo;person.HasPhoto=true;
+   }else{db.IdPhotos.Remove(person.Id);person.HasPhoto=false;}
+  }
+  if(r.Identity!=null)person.Identity=r.Identity;
   person.Licenses=licenses;person.Portrait=r.Portrait>0?r.Portrait:System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,int.MaxValue);
   person.District=district;person.Revision++;
  }
@@ -144,6 +163,19 @@
    Check(!civ&&item!=null&&Wire.Dept(m,item.Agency)&&(admin||m.Role=="Supervisor"||item.Owner==n),"Author or supervisor required.");
    Check((item.Type=="BOLO"||item.Type=="Warrant")&&item.Cleared==0,"Alert is already cleared or unavailable.");
    item.Resolution=Required(reason,300);item.Cleared=Wire.Now;Log(n,item.Agency,"","Alert cleared",item.Id+"  "+item.Key+"  "+item.Resolution);return "Alert cleared.";
+  }
+  if(op=="hearing"){
+   Check(civ,"Civilian calendars only.");
+   var character=RegistrationOwner(n,r);
+   var date=Required(r.Key,16);
+   Check(DateTime.TryParseExact(date,"yyyy-MM-dd HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out _),"Use YYYY-MM-DD and 24-hour time.");
+   var title=Required(reason,200);
+   var entry=new Card{Id="H-"+Guid.NewGuid().ToString("N").Substring(0,12),Agency="CIV",Type="Hearing",Key=date,Description=title,Owner=n,CharacterId=character.Id,Time=Wire.Now};
+   B.Records.Add(entry);Log(n,"CIV","","Calendar entry created",entry.Id);return "Hearing added to your calendar.";
+  }
+  if(op=="hearingDone"){
+   var e=B.Records.FirstOrDefault(x=>x.Id==r.Id&&x.Type=="Hearing"&&x.Owner==n);
+   Check(civ&&e!=null&&e.Cleared==0,"Hearing unavailable.");e.Cleared=Wire.Now;Log(n,"CIV","","Calendar entry completed",e.Id);return "Marked complete.";
   }
   if(op=="civilEdit"||op=="linkVehicle"){
    string type=op=="civilEdit"?"Character":"Vehicle";
@@ -261,6 +293,7 @@
  }
 }
 }
+
 
 
 

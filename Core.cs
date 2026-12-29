@@ -33,6 +33,8 @@ public class Entry {public string AudioId;public long Time;public string Who="",
 public class CivilPermit {public string Type,Number;public long Issued;}
 public class Card {
  public int Portrait,Revision;
+ public bool HasPhoto;
+ public string[] Identity;
  public string District,CharacterId;
  public CivilPermit[] Licenses;
  public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
@@ -60,12 +62,13 @@ public class Board {
 public class ShiftEntry {public string User,Department,Callsign;public long Start,Seen,End;}
 public class ShiftTotal {public string Name; public long Seconds;public int Shifts;public bool Active;}
 public class Database {
+ public Dictionary<string,string> IdPhotos=new();
  public List<ShiftEntry> Shifts=new List<ShiftEntry>();
  public List<Unit> Parked,PriorInventory;
  public List<Anchor> Anchors;
  public int Revision;
  public List<Credential> Users=new List<Credential>();public Board Data=new Board();public int Sequence;}
-public class Request {public int Portrait;public string CharacterId;public string[] Licenses;public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
+public class Request {public string[] Identity;public string Photo;public int Portrait;public string CharacterId;public string[] Licenses;public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
@@ -263,6 +266,7 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
 
 
 
