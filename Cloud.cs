@@ -48,7 +48,7 @@ _ = Task.Run(async ()=>{
 app.MapGet("/updates",(HttpContext ctx)=>{
  ctx.Response.Headers["Cache-Control"]="no-store";
  var hash=Volatile.Read(ref published);
- return Results.Json(new {Version=hash==""?"17.2.3":updateVersion,Sha256=hash});
+ return Results.Json(new {Version=hash==""?"17.2.3":updateVersion,Sha256=hash},new System.Text.Json.JsonSerializerOptions{PropertyNamingPolicy=null});
 });
 app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.4 | Open the Windows tablet to sign in."));
 app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.4",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
@@ -71,6 +71,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+
 
 
 
