@@ -1,6 +1,6 @@
 ﻿using System.Text.RegularExpressions;using System;using System.IO;using System.Linq;using System.Collections.Generic;namespace Aether {public partial class Engine { Board Snapshot(Member m){
   bool civ=Wire.Civil(m),admin=Wire.Admin(m);
-  var b=new Board{Server=community==null?null:new Community{Name=community.Name,Color=community.Color,Id=community.Id,Departments=community.Departments,Invite=admin?community.Invite:""},Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
+  var b=new Board{Server=community==null?null:new Community{Name=community.Name,Color=community.Color,Id=community.Id,Departments=community.Departments,Artwork=community.Artwork,Invite=admin?community.Invite:""},Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
   b.SecondFactor=!String.IsNullOrEmpty(db.Users.First(v=>v.User.Name==m.Name).Seed);if(admin)b.Members=db.Users.Select(candidate=>candidate.User).ToList();
   var visible=B.Calls.Where(c=>Wire.See(m,c)).ToList();
   b.Calls=visible.Where(c=>c.Closed==0).Concat(visible.Where(c=>c.Closed!=0).OrderByDescending(c=>c.Closed).Take(300)).ToList();
@@ -220,6 +220,7 @@
  }
 }
 }
+
 
 
 

@@ -6,12 +6,17 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 namespace Aether {
-public class Profile {public string Email,User,Hash,Salt;}
+public class Profile {public string Email,User,Hash,Salt,Display="",Ban="";}
 public class DirectoryData {
+ public string Operator="";public List<string> Actions=new();
  public List<Profile> People=new();
  public List<Community> Worlds=new();
 }
 public partial class Engine {
+ internal void LogoutMember(string name){lock(gate)Revoke(name);}
+ internal Member SignedIn(string token){
+  lock(gate){if(!Sessions.TryGetValue(token,out var session)||session.Until<Wire.Now)return null;return db.Users.First(x=>x.User.Name==session.Name).User;}
+ }
  internal Member Membership(string name){lock(gate)return db.Users.FirstOrDefault(c=>c.User.Name==name)?.User;}
  internal void RefreshName(Community c){lock(gate){community=c;Save();}}
  internal Reply Join(Profile p,Request r,bool founder=false,bool invite=false){
@@ -84,13 +89,20 @@ public sealed class Hub:IDisposable {
   Require(Regex.IsMatch(input.Color??"","^#[0-9a-fA-F]{6}$"),"Select a color.");
   return new Community{Name=Label(input.Name,30),Color=input.Color,Departments=input.Departments.Select(n=>Label(n,54)).ToArray()};
  }
+ string JoinCode(string requested,string exclude=null){
+  var code=(requested??"").Trim().ToUpperInvariant();
+  if(code=="")code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+  Require(Regex.IsMatch(code,@"^[A-Z0-9_-]{4,24}$"),"Join codes need 4–24 letters, numbers, underscores or hyphens.");
+  Require(!data.Worlds.Any(c=>c.Id!=exclude&&c.Invite==code),"That join code is taken.");
+  return code;
+ }
  Reply List(Profile p,string token=""){
   var memberships=new List<Community>();
   foreach(var c in data.Worlds){
    var u=engines[c.Id].Membership(p.User);
    if(u!=null)memberships.Add(new Community{Id=c.Id,Name=c.Name,State=u.State,Role=u.Role,Color=c.Color});
   }
-  return new Reply{Servers=memberships.ToArray(),Token=token,Info=p.User};
+  return new Reply{Display=p.Display,Owner=data.Operator==p.User,Servers=memberships.ToArray(),Token=token,Info=p.User};
  }
  Reply Authenticate(Request r,string ip){
   var email=(r.Email??"").Trim().ToLowerInvariant();
@@ -111,24 +123,67 @@ public sealed class Hub:IDisposable {
     p=new Profile{Email=email,User=user,Salt=salt,Hash=hash};
     data.People.Add(p);try{Commit();}catch{data.People.Remove(p);throw;}
    }else Require(p!=null&&Engine.Same(p.Hash,hash),"Invalid Gmail address or CAD password.");
+   Require(string.IsNullOrEmpty(p.Ban),"Account banned from AetherDispatch. Contact the platform owner.");
    foreach(var t in accounts.Where(v=>v.Value.expiry<Wire.Now).Select(x=>x.Key).ToList())accounts.Remove(t);
    var token=Wire.RandomKey();accounts[token]=(p,Wire.Now+3600);
    return List(p,token);
   }
+ }
+ Reply EditProfile(Profile p,Request r){
+  string old=p.Display;
+  p.Display=Label(r.Value,26);
+  try{Commit();}catch{p.Display=old;throw;}
+  return new Reply{Display=p.Display,Info="Profile saved."};
+ }
+ Reply Logo(Engine e,Request r){
+  Require(r.Priority>=0&&r.Priority<=4,"Select an emblem.");
+  var raw=Convert.FromBase64String(r.Value);
+  Require(raw.Length>=33&&raw.Length<140000&&raw.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})&&raw.Skip(16).Take(8).SequenceEqual(new byte[]{0,0,0,160,0,0,0,160}),"Choose a supported logo.");
+  var current=e.community;var next=Wire.Copy(current);
+  next.Logos??=new string[5];next.Logos[r.Priority]=r.Value;next.Artwork=Guid.NewGuid().ToString("N");
+  int index=data.Worlds.IndexOf(current);data.Worlds[index]=next;
+  try{Commit();}catch{data.Worlds[index]=current;throw;}
+  e.RefreshName(next);return new Reply{Info="Shared logo updated."};
+ }
+ Reply Platform(Profile p,Request r){
+  if(r.Value=="activate"){
+   Require(string.IsNullOrEmpty(data.Operator)&&Engine.Same(secret,r.Key),"Owner activation unavailable.");
+   data.Operator=p.User;
+   try{Commit();}catch{data.Operator="";throw;}
+  }
+  Require(data.Operator==p.User,"Platform owner only.");
+  if(r.Value=="ban"||r.Value=="unban"){
+   var target=data.People.FirstOrDefault(a=>a.User==r.Name);
+   Require(target!=null&&target!=p,"Select another user.");
+   var prior=target.Ban;
+   target.Ban=r.Value=="ban"?Label(r.Text,180):"";
+   data.Actions.Add(Wire.Now+" / "+p.User+" / "+r.Value+" / "+target.User+" / "+target.Ban);
+   try{Commit();}catch{target.Ban=prior;data.Actions.RemoveAt(data.Actions.Count-1);throw;}
+   if(r.Value=="ban"){
+    foreach(var t in accounts.Where(a=>a.Value.user==target).Select(a=>a.Key).ToList())accounts.Remove(t);
+    foreach(var e in engines.Values)e.LogoutMember(target.User);
+   }
+  }
+  var people=data.People.Select(a=>new PlatformMember{Name=a.User,Banned=!string.IsNullOrEmpty(a.Ban),Reason=a.Ban,Count=engines.Values.Count(e=>e.Membership(a.User)!=null)}).ToArray();
+  var servers=data.Worlds.Select(c=>new Community{Name=c.Name,Id=c.Id,Role=string.Join(", ",data.People.Where(a=>engines[c.Id].Membership(a.User)?.Role=="Administrator").Select(a=>a.User)),State=people.Count(x=>engines[c.Id].Membership(x.Name)!=null).ToString()}).ToArray();
+  return new Reply{People=people,Servers=servers,Owner=true};
  }
  public Reply Handle(Request r,string ip){
   try{
    if(r.Op=="signIn"||r.Op=="signUp")return Authenticate(r,ip);
    Engine selected;
    lock(gate){
-    if(r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="openServer"||r.Op=="leaveHub"){
+    if(r.Op=="platform"||r.Op=="profile"||r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="openServer"||r.Op=="leaveHub"){
      Require(accounts.TryGetValue(r.Account??"",out var ticket)&&ticket.expiry>=Wire.Now,"Account session expired. Sign in again.");
      if(r.Op=="leaveHub"){accounts.Remove(r.Account);return new Reply();}
      var p=ticket.user;Rate("hub:"+p.User,30);
+     Require(string.IsNullOrEmpty(p.Ban),"Access revoked.");
+     if(r.Op=="platform")return Platform(p,r);
+     if(r.Op=="profile")return EditProfile(p,r);
      if(r.Op=="servers")return List(p);
      if(r.Op=="newServer"){
       Require(engines.Values.Count(x=>x.Membership(p.User)?.Role=="Administrator")<5,"Maximum of five owned servers.");
-      var c=Style(r.Server);c.Id=Guid.NewGuid().ToString("N");c.Invite=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+      var c=Style(r.Server);c.Id=Guid.NewGuid().ToString("N");c.Invite=JoinCode(r.Server.Invite);
       var e=Start(c);
       try{
        var result=e.Join(p,r,true);
@@ -137,22 +192,29 @@ public sealed class Hub:IDisposable {
      }
      bool invite=r.Op=="joinServer";
      var world=data.Worlds.FirstOrDefault(x=>invite?x.Invite==r.Access?.Trim().ToUpperInvariant():x.Id==r.Id);
-     Require(world!=null,"No matching server. Check the invite code.");
+     Require(world!=null,"No matching server. Check the join code.");
      return engines[world.Id].Join(p,r,false,invite);
     }
     var raw=(r.Token??"").Split('.');
     if(raw.Length!=2||!engines.TryGetValue(raw[0],out selected))return new Reply{Expired=true,Error="Sign in with the latest AetherDispatch client."};
     r.Token=raw[1];
     Require(!new[]{"register","setup","login","exercise","samples"}.Contains(r.Op),"Unsupported operation.");
+    if(r.Op=="profileLive"||r.Op=="art"||r.Op=="logo"){
+     var member=selected.SignedIn(r.Token);Require(member!=null,"Sign in again.");
+     var profile=data.People.First(x=>x.User==member.Name);
+     if(r.Op=="profileLive")return EditProfile(profile,r);
+     if(r.Op=="logo"){Require(Wire.Admin(member),"Administrator required.");Rate("logo:"+member.Name,20);return Logo(selected,r);}
+     return new Reply{Display=profile.Display,Servers=new[]{new Community{Logos=selected.community.Logos}}};
+    }
     if(r.Op=="style"||r.Op=="linkOwner"){
      var check=selected.Execute(new Request{Token=r.Token,Op="poll",Version=-1},ip);
      Require(check.View!=null&&Wire.Admin(check.View.Me),"Administrator required.");
      if(r.Op=="linkOwner"){
-      Require(Engine.Same(secret,r.Key),"Original host authorization required.");
+      Require(data.Operator==check.View.Me.Name&&Engine.Same(secret,r.Key),"Activate platform owner access in Your servers first.");
       r.Op="gameKey";r.Key=Environment.GetEnvironmentVariable("ERLC_SERVER_KEY");
      }else{
       var next=Style(r.Server);var old=selected.community;
-      next.Id=old.Id;next.Invite=r.Value=="rotate"?Convert.ToHexString(RandomNumberGenerator.GetBytes(8)):old.Invite;
+      next.Id=old.Id;next.Logos=old.Logos;next.Artwork=old.Artwork;next.Invite=JoinCode(r.Value=="rotate"?"":r.Server.Invite,old.Id);
       int index=data.Worlds.IndexOf(old);data.Worlds[index]=next;
       try{Commit();}catch{data.Worlds[index]=old;throw;}
       selected.RefreshName(next);return new Reply{Info="Server settings saved."};
@@ -166,4 +228,8 @@ public sealed class Hub:IDisposable {
  public void Dispose(){foreach(var e in engines.Values)e.Dispose();}
 }
 }
+
+
+
+
 

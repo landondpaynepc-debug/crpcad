@@ -32,7 +32,10 @@ public class Unit {
 public class Entry {public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
 public class Card {public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
 public class Policy {public string Agency="",Types="",Steps="";public int Speed=32,Crew=1;}
+public class PlatformMember {public string Name,Reason;public bool Banned;public int Count;}
 public class Community {
+ public string Artwork="";
+ public string[] Logos;
  public string Name="",Id="",Color="#133A78",Invite="",Role="",State="";
  public string[] Departments;
 }
@@ -58,7 +61,7 @@ public class Request {public Community Server;public string Email="",Account="";
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
-public class Reply {public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
+public class Reply {public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
 public static class Wire {
  public static byte[] Write<T>(T obj){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,obj);return s.ToArray();}}
  public static T Read<T>(byte[] data){using(var s=new MemoryStream(data))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(s);}
@@ -244,6 +247,7 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
 
 
 

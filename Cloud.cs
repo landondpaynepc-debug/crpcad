@@ -14,6 +14,7 @@ var key=Environment.GetEnvironmentVariable("AETHER_SETUP_KEY");
 if(key==null||key.Length<32)throw new Exception("Owner setup token is required.");
 Directory.CreateDirectory(root);
 SnapshotStore.Restore(root);
+Console.WriteLine("Aether 17.2.1 database ready = "+SnapshotStore.Persistent);
 using var engine=new Hub(root,key);
 var probe=new GameFeed();
 probe.Read(out _,out _,out _);
@@ -24,6 +25,7 @@ _ = Task.Run(async ()=>{
  catch{Console.WriteLine("ERLC postal map unavailable");}
 });
 var hashing=new SemaphoreSlim(4);
+app.MapGet("/updates",()=>Results.Json(new {Version="17.2.1",Sha256=Environment.GetEnvironmentVariable("AETHER_RELEASE_SHA256")??""}));
 app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.1 | Open the Windows tablet to sign in."));
 app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.1",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
 app.MapPost("/cad",async (HttpContext ctx)=>{
@@ -34,7 +36,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  await req.Body.CopyToAsync(input);
  Request r;
  try{r=Wire.Read<Request>(input.ToArray());}catch{return Results.BadRequest();}
- if(r==null||input.Length>16384&&r.Op!="voice"&&r.Op!="clipPart")return Results.BadRequest();
+ if(r==null||input.Length>16384&&r.Op!="voice"&&r.Op!="clipPart"&&r.Op!="logo")return Results.BadRequest();
  bool auth=r.Op=="signUp"||r.Op=="signIn";
  if(auth&&!hashing.Wait(0))return Results.StatusCode(429);
  try{
@@ -45,4 +47,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+
+
+
 
