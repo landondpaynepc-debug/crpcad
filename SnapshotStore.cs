@@ -10,7 +10,17 @@ static class SnapshotStore {
   baseDir=root;
   var uri=Environment.GetEnvironmentVariable("DATABASE_URL");
   if(string.IsNullOrWhiteSpace(uri)){Console.WriteLine("CAD storage: temporary");return;}
-  var u=new Uri(uri.Trim());var parts=u.UserInfo.Split(':',2);
+  var normalized=uri.Trim().Trim('"','\'','\uFEFF');
+  var match=System.Text.RegularExpressions.Regex.Match(normalized,@"(?i)postgres(?:ql)?://[^\s""'<>]+");
+  if(match.Success)normalized=match.Value;
+  else if(normalized.StartsWith("Host=",StringComparison.OrdinalIgnoreCase)){
+   var config=new NpgsqlConnectionStringBuilder(normalized);
+   normalized=new UriBuilder("postgresql",config.Host,config.Port,config.Database){UserName=Uri.EscapeDataString(config.Username),Password=Uri.EscapeDataString(config.Password)}.Uri.AbsoluteUri;
+  }
+  else if(normalized.Contains('@')&&normalized.Contains(':')&&!normalized.Contains("://"))normalized="postgresql://"+normalized;
+  if(!Uri.TryCreate(normalized,UriKind.Absolute,out var u)||!(u.Scheme=="postgres"||u.Scheme=="postgresql")||!u.UserInfo.Contains(':')||u.Host.Length<2||u.AbsolutePath.Length<2)
+   throw new InvalidOperationException("A complete PostgreSQL connection URL is required. " + (normalized.Contains('@')?"Check URI formatting.":"Missing embedded login. Copy Internal Database URL, not the hostname."));
+  var parts=u.UserInfo.Split(':',2);
   connection=new NpgsqlConnectionStringBuilder{Host=u.Host,Port=u.Port<0?5432:u.Port,Database=u.AbsolutePath.Trim('/'),Username=Uri.UnescapeDataString(parts[0]),Password=Uri.UnescapeDataString(parts[1]),SslMode=SslMode.Require,MaxPoolSize=5,Timeout=10}.ConnectionString;
   using var db=new NpgsqlConnection(connection);db.Open();
   using(var q=new NpgsqlCommand("CREATE TABLE IF NOT EXISTS aether_files(path text PRIMARY KEY, rev bigint NOT NULL, content bytea NOT NULL)",db))q.ExecuteNonQuery();
@@ -52,4 +62,5 @@ static class Film {
  }
 }
 }
+
 
