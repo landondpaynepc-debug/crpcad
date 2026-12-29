@@ -1,0 +1,11 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+ <PropertyGroup>
+  <TargetFramework>net10.0</TargetFramework>
+  <DefineConstants>CLOUD</DefineConstants>
+  <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+ </PropertyGroup>
+ <ItemGroup>
+  <PackageReference Include="Npgsql" Version="10.0.2" />
+  <Compile Include="Core.cs;Actions.cs;GameFeed.cs;Channels.cs;Sync.cs;Cloud.cs;Automatic.cs;Evidence.cs;SnapshotStore.cs" />
+ </ItemGroup>
+</Project>
