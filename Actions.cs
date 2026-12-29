@@ -77,6 +77,22 @@
   }catch(Reject e){return new Reply{Error=e.Message};}
   catch(Exception){lock(gate){try{db=Wire.Read<Database>(File.ReadAllBytes(path));lastSerial=-1;}catch{Sessions.Clear();}return new Reply{Error="Request failed. Refresh and check host storage before retrying."};}}
  }
+ void SetIdentity(Card person,Request r){
+  Check(r.Portrait>=0,"Invalid portrait.");
+  var input=r.Licenses??Array.Empty<string>();
+  Check(input.Length<=Wire.LicenseTypes.Length&&input.Distinct().Count()==input.Length&&input.All(t=>Wire.LicenseTypes.Contains(t)),"Choose a valid license type only once.");
+  var district=string.IsNullOrEmpty(r.Zone)?"":Choose(r.Zone,Wire.Zones);
+  var licenses=Wire.LicenseTypes.Where(input.Contains).Select(t=>Wire.Permits(person).FirstOrDefault(i=>i.Type==t)??new CivilPermit{
+    Type=t,Number="RP-"+Wire.LicenseCodes[Array.IndexOf(Wire.LicenseTypes,t)]+"-"+Guid.NewGuid().ToString("N").Substring(0,10).ToUpperInvariant(),Issued=Wire.Now
+  }).ToArray();
+  person.Licenses=licenses;person.Portrait=r.Portrait>0?r.Portrait:System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,int.MaxValue);
+  person.District=district;person.Revision++;
+ }
+ Card RegistrationOwner(string name,Request r){
+  var person=B.Records.FirstOrDefault(v=>v.Agency=="CIV"&&v.Type=="Character"&&v.Owner==name&&
+   (!string.IsNullOrEmpty(r.CharacterId)?v.Id==r.CharacterId:v.Key==r.Value));
+  Check(person!=null,"Select one of your own characters.");return person;
+ }
  string Change(Member m,Request r){
   bool admin=Wire.Admin(m),civ=Wire.Civil(m),dispatch=Wire.Dispatch(m);
   string n=m.Name,op=r.Op,a=r.Agency,reason=r.Text==null?"":r.Text.Trim();
@@ -119,6 +135,7 @@
   if(op=="create"){
    Check(m.Role!="Field unit"&&(civ||Wire.Dept(m,a)),"Department access required.");
    if(civ)Check(B.Calls.Count(i=>i.Owner==n&&i.Closed==0)<3,"You already have three open calls.");
+   PostalIndex.Apply(r,civ);
    var added=New(a,civ?"Civilian request":r.Kind,r.Address,reason,r.X,r.Y,civ?3:r.Priority,r.Zone,n);
    added.CivilianCall=civ;return added.Id;
   }
@@ -128,6 +145,22 @@
    Check((item.Type=="BOLO"||item.Type=="Warrant")&&item.Cleared==0,"Alert is already cleared or unavailable.");
    item.Resolution=Required(reason,300);item.Cleared=Wire.Now;Log(n,item.Agency,"","Alert cleared",item.Id+"  "+item.Key+"  "+item.Resolution);return "Alert cleared.";
   }
+  if(op=="civilEdit"||op=="linkVehicle"){
+   string type=op=="civilEdit"?"Character":"Vehicle";
+   var record=B.Records.FirstOrDefault(x=>x.Id==r.Id&&x.Agency=="CIV"&&x.Type==type&&x.Owner==n);
+   Check(civ&&record!=null,"Only your own civilian records can be changed.");
+   Check(record.Revision==r.Rev,"Registration changed. Reopen the record.");
+   if(type=="Character"){
+    var details=Required(reason,1400);
+    var prior=string.Join(", ",Wire.Permits(record).Select(v=>v.Type));
+    SetIdentity(record,r);record.Description=details;
+    Log(n,"CIV","","Character updated",record.Id+" / licenses ["+prior+"] to ["+string.Join(", ",record.Licenses.Select(v=>v.Type))+"]");
+   }else{
+    var holder=RegistrationOwner(n,r);record.CharacterId=holder.Id;record.Subject=holder.Key;record.Revision++;
+    Log(n,"CIV","","Registered owner updated",record.Id+" / "+holder.Id);
+   }
+   return "Registration updated.";
+  }
   if(op=="record"){
    if(civ){a="CIV";Choose(r.Kind,new[]{"Character","Vehicle"});}
    else {Choose(a,Wire.Agencies);Check(Wire.Dept(m,a),"Department access required.");Choose(r.Kind,Wire.Forms(a));}
@@ -135,7 +168,7 @@
    if(civ&&r.Kind=="Vehicle"){
     Check(Wire.IndexKey(k).Length>=2&&k.Length<=18,"Use a plate with 2–18 characters.");
     Check(!B.Records.Any(x=>x.Type=="Vehicle"&&Wire.IndexKey(x.Key)==Wire.IndexKey(k)),"This plate is already registered.");
-    if(!String.IsNullOrWhiteSpace(r.Value))Check(B.Records.Any(v=>v.Type=="Character"&&v.Owner==n&&v.Key==r.Value),"Select one of your own characters.");
+    
     k=k.ToUpperInvariant();
    }
    if(civ&&r.Kind=="Character"){
@@ -143,7 +176,12 @@
     Check(!B.Records.Any(x=>x.Type=="Character"&&x.Owner==n&&Wire.IndexKey(x.Key)==Wire.IndexKey(k)),"You have already registered that character.");
    }
    var card=new Card{Id="R-"+Guid.NewGuid().ToString("N").Substring(0,12),Agency=a,Owner=n,Key=k,Type=r.Kind,Description=desc,Time=Wire.Now};
-   if(!civ&&!String.IsNullOrEmpty(r.Id)){Check(B.Calls.Any(x=>x.Id==r.Id&&Wire.See(m,x)&&x.Shared(a)),"Call not available.");card.Link=r.Id;}if((!civ||r.Kind=="Vehicle")&&!String.IsNullOrWhiteSpace(r.Value))card.Subject=Required(r.Value,80);B.Records.Add(card);Log(n,a,"","Record added",r.Kind+" • "+k);return "Record saved.";
+   if(!civ&&!String.IsNullOrEmpty(r.Id)){Check(B.Calls.Any(x=>x.Id==r.Id&&Wire.See(m,x)&&x.Shared(a)),"Call not available.");card.Link=r.Id;}if(!civ&&!String.IsNullOrWhiteSpace(r.Value))card.Subject=Required(r.Value,80);
+   if(civ&&r.Kind=="Character")SetIdentity(card,r);
+   if(civ&&r.Kind=="Vehicle"&&(!string.IsNullOrWhiteSpace(r.Value)||!string.IsNullOrWhiteSpace(r.CharacterId))){
+    var holder=RegistrationOwner(n,r);card.CharacterId=holder.Id;card.Subject=holder.Key;
+   }
+   B.Records.Add(card);Log(n,a,"","Record added",r.Kind+" • "+k);return "Record saved.";
   }
   Check(!civ,"Civilian accounts cannot access dispatch.");
   if(op=="radio"||op=="voice")return Transmit(m,r);
@@ -223,6 +261,8 @@
  }
 }
 }
+
+
 
 
 

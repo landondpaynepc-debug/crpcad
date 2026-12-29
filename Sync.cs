@@ -59,6 +59,10 @@ public partial class Engine {
   }
   if(u.Source=="Manual")return;
   u.X=u.Y=-1;u.Zone="";u.Source=u.Raw?"Align map":"No fix";
+  var text=u.Place??"";int hash=text.LastIndexOf('#');
+  if(hash>=0&&PostalIndex.Get(text.Substring(hash+1),out var px,out var py)){
+   u.X=px;u.Y=py;u.Zone=District(px,py);u.Source="Postal";return;
+  }
   for(int k=0;k<landmarks.Length;k++)if((u.Place??"").IndexOf(landmarks[k],StringComparison.OrdinalIgnoreCase)>=0){
    u.X=mapX[k];u.Y=mapY[k];u.Zone=District(u.X,u.Y);u.Source="Area";break;
   }
@@ -136,5 +140,6 @@ public partial class Engine {
  }
 }
 }
+
 
 

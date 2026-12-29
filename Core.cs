@@ -30,7 +30,12 @@ public class Unit {
  public double Py(double t){return Axis(Y,ToY,t);}
 }
 public class Entry {public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
-public class Card {public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
+public class CivilPermit {public string Type,Number;public long Issued;}
+public class Card {
+ public int Portrait,Revision;
+ public string District,CharacterId;
+ public CivilPermit[] Licenses;
+ public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
 public class Policy {public string Agency="",Types="",Steps="";public int Speed=32,Crew=1;}
 public class PlatformMember {public string Name,Reason;public bool Banned;public int Count;}
 public class Community {
@@ -60,7 +65,7 @@ public class Database {
  public List<Anchor> Anchors;
  public int Revision;
  public List<Credential> Users=new List<Credential>();public Board Data=new Board();public int Sequence;}
-public class Request {public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
+public class Request {public int Portrait;public string CharacterId;public string[] Licenses;public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
@@ -72,6 +77,13 @@ public static class Wire {
  public static long Now {get{return DateTimeOffset.UtcNow.ToUnixTimeSeconds();}}
  public static DateTime Date(long t){return DateTimeOffset.FromUnixTimeSeconds(t).LocalDateTime;}
  public static string RandomKey(){var b=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(b);return Convert.ToBase64String(b);}
+ public static readonly string[] LicenseTypes={"Driver's license","Motorcycle","Commercial driver","Hunting","Fishing","Boating","Pilot"};
+ public static readonly string[] LicenseCodes={"DL","MC","CDL","HNT","FSH","BOAT","AIR"};
+ public static bool RegisteredTo(Card v,Card p){
+  if(v==null||p==null||v.Type!="Vehicle"||p.Type!="Character"||v.Agency!="CIV"||p.Agency!="CIV"||v.Owner!=p.Owner)return false;
+  return !string.IsNullOrEmpty(v.CharacterId)?v.CharacterId==p.Id:!string.IsNullOrWhiteSpace(v.Subject)&&IndexKey(v.Subject)==IndexKey(p.Key);
+ }
+ public static CivilPermit[] Permits(Card p)=>p?.Licenses??Array.Empty<CivilPermit>();
  public static string[] Agencies={"PD","SO","FIRE","DOT"};
  public static string[] Full={"Charlotte-Mecklenburg Police Department","Mecklenburg County Sheriff’s Office","Fire & Rescue","Transportation"};
  public static string[] Roles={"Field unit","Supervisor","Administrator"};
@@ -251,6 +263,7 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
 
 
 
