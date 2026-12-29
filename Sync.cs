@@ -82,7 +82,7 @@ public partial class Engine {
  }
  void SyncRoster(){
   if(practice)return;
-  long serial,t;string state;var s=GameFeed.Read(out serial,out state,out t);
+  long serial,t;string state;var s=source.Read(out serial,out state,out t);
   if(lastSerial==serial&&feed==state)return;
   bool dirty=state!=feed;
   if(s==null){
@@ -136,4 +136,5 @@ public partial class Engine {
  }
 }
 }
+
 

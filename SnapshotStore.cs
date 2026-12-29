@@ -3,31 +3,37 @@ using System.IO;
 using Npgsql;
 namespace Aether {
 static class SnapshotStore {
- static string connection;static long revision;
+ static string connection,baseDir;
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,long> revs=new();
  public static bool Persistent=>connection!=null;
  public static void Restore(string root){
+  baseDir=root;
   var uri=Environment.GetEnvironmentVariable("DATABASE_URL");
-  if(string.IsNullOrWhiteSpace(uri))return;
-  var u=new Uri(uri);var parts=u.UserInfo.Split(':',2);
-  connection=new NpgsqlConnectionStringBuilder{Host=u.Host,Port=u.Port<0?5432:u.Port,Database=u.AbsolutePath.Trim('/'),Username=Uri.UnescapeDataString(parts[0]),Password=Uri.UnescapeDataString(parts[1]),SslMode=SslMode.Require,MaxPoolSize=3,Timeout=10}.ConnectionString;
+  if(string.IsNullOrWhiteSpace(uri)){Console.WriteLine("CAD storage: temporary");return;}
+  var u=new Uri(uri.Trim());var parts=u.UserInfo.Split(':',2);
+  connection=new NpgsqlConnectionStringBuilder{Host=u.Host,Port=u.Port<0?5432:u.Port,Database=u.AbsolutePath.Trim('/'),Username=Uri.UnescapeDataString(parts[0]),Password=Uri.UnescapeDataString(parts[1]),SslMode=SslMode.Require,MaxPoolSize=5,Timeout=10}.ConnectionString;
   using var db=new NpgsqlConnection(connection);db.Open();
-  using(var q=new NpgsqlCommand("CREATE TABLE IF NOT EXISTS crp_board(id int PRIMARY KEY, rev bigint NOT NULL, content bytea NOT NULL)",db))q.ExecuteNonQuery();
-  using var query=new NpgsqlCommand("SELECT rev,content FROM crp_board WHERE id=1",db);
+  using(var q=new NpgsqlCommand("CREATE TABLE IF NOT EXISTS aether_files(path text PRIMARY KEY, rev bigint NOT NULL, content bytea NOT NULL)",db))q.ExecuteNonQuery();
+  using var query=new NpgsqlCommand("SELECT path,rev,content FROM aether_files",db);
   using var reader=query.ExecuteReader();
-  if(reader.Read()){
-   revision=reader.GetInt64(0);
-   var data=Wire.Read<Database>(reader.GetFieldValue<byte[]>(1));
-   data.Data.Clips?.RemoveAll(c=>!File.Exists(Path.Combine(root,"Bodycam",c.Id+".cam")));
-   File.WriteAllBytes(Path.Combine(root,"cad.json"),Wire.Write(data));
+  while(reader.Read()){
+   var name=reader.GetString(0);
+   if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^(directory\.json|[a-f0-9]{32}/(cad\.json|feed\.bin|Bodycam/[a-f0-9]{32}\.cam))$"))throw new IOException("Bad file name.");
+   var path=Path.Combine(root,name);Directory.CreateDirectory(Path.GetDirectoryName(path));
+   revs[name]=reader.GetInt64(1);File.WriteAllBytes(path,reader.GetFieldValue<byte[]>(2));
   }
+  Console.WriteLine("CAD storage: postgres connected");
  }
  public static void Store(string file){
   if(!Persistent)return;
+  string name=Path.GetRelativePath(baseDir,file);
+  if(name.EndsWith(".new")||name.EndsWith(".tmp"))name=name[..^4];
+  long rev=revs.GetOrAdd(name,0);
   using var db=new NpgsqlConnection(connection);db.Open();
-  using var q=new NpgsqlCommand(revision==0?"INSERT INTO crp_board VALUES(1,1,@data) ON CONFLICT DO NOTHING":"UPDATE crp_board SET rev=rev+1,content=@data WHERE id=1 AND rev=@rev",db);
-  q.Parameters.AddWithValue("data",File.ReadAllBytes(file));if(revision!=0)q.Parameters.AddWithValue("rev",revision);
-  if(q.ExecuteNonQuery()!=1)throw new IOException("Another server has the active board.");
-  revision++;
+  using var q=new NpgsqlCommand(rev==0?"INSERT INTO aether_files VALUES(@path,1,@data) ON CONFLICT DO NOTHING":"UPDATE aether_files SET rev=rev+1,content=@data WHERE path=@path AND rev=@rev",db);
+  q.Parameters.AddWithValue("path",name);q.Parameters.AddWithValue("data",File.ReadAllBytes(file));if(rev!=0)q.Parameters.AddWithValue("rev",rev);
+  if(q.ExecuteNonQuery()!=1)throw new IOException("Concurrent update. Reload server.");
+  revs[name]=rev+1;
  }
 }
 static class Film {
@@ -46,3 +52,4 @@ static class Film {
  }
 }
 }
+

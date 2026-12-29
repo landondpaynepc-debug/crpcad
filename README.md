@@ -1,7 +1,9 @@
-# Carolina Roleplay CAD host
+﻿# AetherDispatch Pro 17.2.1
 
-Single-community backend for the AetherDispatch Pro Windows tablet. For ER:LC roleplay only.
+Multi-community host for the Windows tablet. For ER:LC roleplay only.
 
-The server handles registration, supervisor approval, automatic unit assignment, radio and the private ER:LC feed. Never commit credentials, recordings or database files.
+Run a single instance behind HTTPS. Set DATABASE_URL to the Render internal PostgreSQL connection string and keep AETHER_SETUP_KEY private and stable. The latter protects stored game credentials. Without a database all data is temporary. GET /health reports storage mode. POST /cad accepts the tablet protocol.
 
-Run a single instance behind HTTPS. The host exposes GET /health for readiness and POST /cad for the member application. Configure secrets in the hosting environment. Free hosting is for testing. Local recordings can disappear on restart. Use fictional information only.
+Create a CAD account with a Gmail address and a separate password. The address is a login identifier and email ownership is not verified. Create a server, share the invite privately and approve staff under Admin. Configure a server-specific ER:LC Server-Key on the ER:LC panel. The optional original host credential can only be linked with the original owner secret. Never commit credentials, data, logs or recordings.
+
+Back up PostgreSQL and migrate before free database expiry. Monitor storage for body camera files. There is no migration of accounts from the previous single-server test host.

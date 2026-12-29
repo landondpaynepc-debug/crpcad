@@ -1,6 +1,6 @@
 ﻿using System.Text.RegularExpressions;using System;using System.IO;using System.Linq;using System.Collections.Generic;namespace Aether {public partial class Engine { Board Snapshot(Member m){
   bool civ=Wire.Civil(m),admin=Wire.Admin(m);
-  var b=new Board{Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
+  var b=new Board{Server=community==null?null:new Community{Name=community.Name,Color=community.Color,Id=community.Id,Departments=community.Departments,Invite=admin?community.Invite:""},Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
   b.SecondFactor=!String.IsNullOrEmpty(db.Users.First(v=>v.User.Name==m.Name).Seed);if(admin)b.Members=db.Users.Select(candidate=>candidate.User).ToList();
   var visible=B.Calls.Where(c=>Wire.See(m,c)).ToList();
   b.Calls=visible.Where(c=>c.Closed==0).Concat(visible.Where(c=>c.Closed!=0).OrderByDescending(c=>c.Closed).Take(300)).ToList();
@@ -54,11 +54,20 @@
     PurgeAudio();if(r.Op=="audio")return Receive(m,r);if(r.Op=="enroll"||r.Op=="confirm"||r.Op=="unenroll")return Security(m,r);
     if(!Wire.Civil(m)||r.Op=="create")SyncRoster();
     Tick();
-    if(r.Op=="game"){Check(!Wire.Civil(m),"Staff only.");Limit("game:"+m.Name,10);return new Reply{Info=GameFeed.Get(m)};} if(r.Op=="poll"&&r.Version==B.Version)return new Reply();
+    if(r.Op=="gameKey"){
+     Check(Wire.Admin(m)&&!practice,"Host administrator required.");
+     Limit("game-key:"+m.Name,3);
+     string key=Required(r.Key,128);
+     Check(key.Length>=16&&Regex.IsMatch(key,@"^[a-zA-Z0-9_\-\.]+$"),"Enter a private server API key.");
+     source.TryReplacement(key);
+     Log(m.Name,"ADMIN","","ER:LC","Requested private server key validation");Save();
+     return new Reply{Info="Checking credentials. Refresh the ER:LC panel in a few seconds."};
+    }
+    if(r.Op=="game"){Check(!Wire.Civil(m),"Staff only.");Limit("game:"+m.Name,10);return new Reply{Info=source.Get(m)};} if(r.Op=="poll"&&r.Version==B.Version)return new Reply();
     string info="";
     if(r.Op!="poll"){
      Limit("write:"+m.Name,100);
-     info=Change(m,r);AutoDispatch();Save();
+     info=r.Op=="panic"?Panic(m,session):Change(m,r);AutoDispatch();Save();
     }
     return new Reply{View=Wire.Copy(Snapshot(m)),Info=info};
    }
@@ -76,7 +85,7 @@
    Check(r.Value=="Active"||r.Value=="Disabled","Choose a state.");
    string role=Choose(r.Role,Wire.Roles.Concat(new[]{"Civilian"}).ToArray());
    string dept=role=="Administrator"?"ALL":role=="Civilian"?"CIV":Choose(a,Wire.Agencies);
-   string uid=role=="Field unit"&&r.Value=="Active"?Required(r.Unit,12):"";
+   string uid=role=="Field unit"&&r.Value=="Active"?(community!=null&&string.IsNullOrEmpty(r.Unit)?"":Required(r.Unit,12)):"";
    var live=B.Units.FirstOrDefault(i=>i.Id==uid&&i.Department==dept);
    if(uid!="")Check(live!=null&&(practice||live.GameId==r.GameId)&&!db.Users.Any(candidate=>candidate.User!=v&&candidate.User.State=="Active"&&(practice?candidate.User.Unit==uid:candidate.User.PlayerKey==live.GameId)),"Select an on-duty player not linked to another account.");
    Check(r.Version==db.Users.Count&&r.Key==v.State+"|"+v.Department+"|"+v.Role+"|"+v.Unit,"Roster changed. Reopen the member.");
@@ -87,6 +96,7 @@
   }
   if(op=="align")return Align(m,r);
   if(op=="samples"){Check(practice&&admin&&B.Units.Count==0&&B.Records.Count==0,"Training units require a new practice session.");PopulateTraining();return "Practice scenario loaded.";}
+  if(op=="exercise")Check(practice,"Training is unavailable on live servers.");
   if(op=="inventory")Check(practice,"The shared roster comes from ER:LC.");
   if(op=="inventory"||op=="policy"||op=="exercise"){
    Check(admin,"Administrator access required.");
@@ -178,7 +188,7 @@
   var c=B.Calls.FirstOrDefault(i=>i.Id==r.Id);
   Check(c!=null&&Wire.See(m,c)&&c.Closed==0,"Call unavailable.");
   if(op=="note"){Log(n,c.Agency,c.Id,"Note",Required(reason,1500));return "";}
-  Check(dispatch||op=="close"&&m.Role=="Field unit"&&B.Units.Any(i=>i.Id==m.Unit&&i.Call==c.Id&&i.Department==m.Department)&&B.Units.Count(i=>i.Call==c.Id)==1,"Only the assigned unit or a supervisor can close this call.");
+  Check(dispatch||op=="close"&&c.Emergency&&c.Owner==n||op=="close"&&m.Role=="Field unit"&&B.Units.Any(i=>i.Id==m.Unit&&i.Call==c.Id&&i.Department==m.Department)&&B.Units.Count(i=>i.Call==c.Id)==1,"Only the assigned unit or a supervisor can close this call.");
   Check(c.Rev==r.Rev,"Another member changed this call. Review the updated board and try again.");
   string action="",detail="";
   if(op=="patch"||op=="route"){
@@ -196,6 +206,7 @@
   }else if(op=="share"){
    Choose(a,Wire.Agencies);Check(!c.Shared(a),"Already shared.");detail=a+" • "+Required(reason,240);c.Partners.Add(a);action="Mutual aid";
   }else if(op=="priority"){
+   Check(!c.Emergency,"Panic alerts stay at priority one until cleared.");
    Check(r.Priority>=1&&r.Priority<=4,"Invalid priority.");detail="P"+c.Priority+" → P"+r.Priority+" • "+Required(reason,240);c.Priority=r.Priority;c.Escalate=Wire.Now+600;action="Priority";
   }else if(op=="alarm"){
    Check(c.Agency=="FIRE"&&c.Alarm<5,"Alarm unavailable.");detail=Required(reason,300);c.Alarm++;action="Alarm "+c.Alarm;
@@ -209,6 +220,9 @@
  }
 }
 }
+
+
+
 
 
 

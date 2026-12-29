@@ -60,9 +60,14 @@ public partial class Engine {
   }
   Check(r.Op=="clipFinish"&&p.Written==item.Size,"Incomplete recording.");
   using(var input=File.OpenRead(tmp))Film.Validate(input);
-  File.Move(tmp,file(item.Id));staging.Remove(item.Id);B.Clips.Add(item);
+  File.Move(tmp,file(item.Id));
+#if CLOUD
+  SnapshotStore.Store(file(item.Id));
+#endif
+  staging.Remove(item.Id);B.Clips.Add(item);
   Log(m.Name,"ADMIN","","Recording saved",item.Dept+" / "+item.Sign+" / "+item.Id);Save();
   return new Reply{View=Wire.Copy(Snapshot(m)),Info="Recording saved."};
  }
 }
 }
+

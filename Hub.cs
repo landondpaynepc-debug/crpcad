@@ -1,0 +1,169 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+namespace Aether {
+public class Profile {public string Email,User,Hash,Salt;}
+public class DirectoryData {
+ public List<Profile> People=new();
+ public List<Community> Worlds=new();
+}
+public partial class Engine {
+ internal Member Membership(string name){lock(gate)return db.Users.FirstOrDefault(c=>c.User.Name==name)?.User;}
+ internal void RefreshName(Community c){lock(gate){community=c;Save();}}
+ internal Reply Join(Profile p,Request r,bool founder=false,bool invite=false){
+  lock(gate){
+   var cred=db.Users.FirstOrDefault(x=>x.User.Name==p.User);
+   if(cred==null){
+    Check(invite||founder,"Use an invite code to join.");
+    bool civil=!founder&&r.Role=="Civilian";
+    var user=new Member{Name=p.User,Department=founder?"ALL":civil?"CIV":Choose(r.Agency,Wire.Agencies),Role=founder?"Administrator":civil?"Civilian":Choose(r.Role,Wire.Roles.Take(2).ToArray()),State=founder||civil?"Active":"Pending"};
+    cred=new Credential{User=user,Hash="hub"};db.Users.Add(cred);
+    Log(user.Name,"ADMIN","","Membership",user.Department+" / "+user.Role);Save();
+   }
+   Check(cred.User.State!="Disabled","Access disabled by this server.");
+   if(cred.User.State=="Pending")return new Reply{Info="Application pending administrator approval."};
+   if(!string.IsNullOrEmpty(cred.Seed)){Limit("pin:"+p.User,8);VerifyPin(cred,r.Code);}
+   Log(p.User,"ADMIN","","Sign in","Account");Save();
+   return new Reply{Token=community.Id+"."+Issue(p.User)};
+  }
+ }
+}
+public sealed class Hub:IDisposable {
+ readonly object gate=new(),io=new();
+ readonly Dictionary<string,Engine> engines=new();
+ readonly Dictionary<string,(Profile user,long expiry)> accounts=new();
+ readonly Dictionary<string,Queue<long>> limits=new();
+ readonly string root,secret; DirectoryData data;
+ public Hub(string path,string master){
+  root=path;secret=master; Directory.CreateDirectory(root);
+  string index=Path.Combine(root,"directory.json");
+  data=File.Exists(index)?Wire.Read<DirectoryData>(File.ReadAllBytes(index)):new DirectoryData();
+  foreach(var c in data.Worlds)Start(c);
+ }
+ void Save(string path,byte[] bytes){
+  lock(io){File.WriteAllBytes(path+".tmp",bytes);
+#if CLOUD
+   SnapshotStore.Store(path+".tmp");
+#endif
+   File.Move(path+".tmp",path,true);}
+ }
+ void Commit(){Save(Path.Combine(root,"directory.json"),Wire.Write(data));}
+ Engine Start(Community c){
+  string folder=Path.Combine(root,c.Id);
+  var engine=new Engine(folder,null,false){community=c,source=new GameFeed{Private=true}};
+  string file=Path.Combine(folder,"feed.bin");
+  var material=SHA256.HashData(Encoding.UTF8.GetBytes("feed-v1/"+secret+"/"+c.Id));
+  engine.source.Accepted=value=>{
+   using var aes=new AesGcm(material,16);
+   byte[] body=Encoding.UTF8.GetBytes(value),buffer=new byte[28+body.Length];
+   RandomNumberGenerator.Fill(buffer.AsSpan(0,12));
+   aes.Encrypt(buffer.AsSpan(0,12),body,buffer.AsSpan(28),buffer.AsSpan(12,16));Save(file,buffer);
+  };
+  if(File.Exists(file)){
+   try{using var aes=new AesGcm(material,16);var bytes=File.ReadAllBytes(file);var output=new byte[bytes.Length-28];
+    aes.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),output);engine.source.Use(Encoding.UTF8.GetString(output));}
+   catch(CryptographicException){Console.WriteLine("ERLC key needs re-entry.");}
+  }
+  engines.Add(c.Id,engine);return engine;
+ }
+ static void Require(bool ok,string msg){if(!ok)throw new Reject(msg);}
+ void Rate(string id,int cap){
+  if(!limits.TryGetValue(id,out var q)){q=new Queue<long>();limits[id]=q;}
+  while(q.Count>0&&q.Peek()<=Wire.Now-60)q.Dequeue();
+  Require(q.Count<cap,"Please wait a minute before trying again.");q.Enqueue(Wire.Now);
+ }
+ static string Label(string s,int max){
+  s=(s??"").Trim();Require(s.Length>=2&&s.Length<=max&&!s.Any(char.IsControl),"Names must be 2 to "+max+" characters.");return s;
+ }
+ static Community Style(Community input){
+  Require(input!=null&&input.Departments?.Length==4,"Enter all four department names.");
+  Require(Regex.IsMatch(input.Color??"","^#[0-9a-fA-F]{6}$"),"Select a color.");
+  return new Community{Name=Label(input.Name,30),Color=input.Color,Departments=input.Departments.Select(n=>Label(n,54)).ToArray()};
+ }
+ Reply List(Profile p,string token=""){
+  var memberships=new List<Community>();
+  foreach(var c in data.Worlds){
+   var u=engines[c.Id].Membership(p.User);
+   if(u!=null)memberships.Add(new Community{Id=c.Id,Name=c.Name,State=u.State,Role=u.Role,Color=c.Color});
+  }
+  return new Reply{Servers=memberships.ToArray(),Token=token,Info=p.User};
+ }
+ Reply Authenticate(Request r,string ip){
+  var email=(r.Email??"").Trim().ToLowerInvariant();
+  Require(Regex.IsMatch(email,@"^[a-z0-9](?:[a-z0-9]|\.(?=[a-z0-9])){0,62}@gmail\.com$"),"Enter your Gmail address.");
+  email=email.Split('@')[0].Replace(".","")+"@gmail.com";
+  Require(r.Pass!=null&&r.Pass.Length>=10&&r.Pass.Length<=128,"Use a CAD password of 10 to 128 characters.");
+  string user=(r.Name??"").Trim().ToLowerInvariant();
+  bool create=r.Op=="signUp";Profile p;
+  lock(gate){
+   Rate("ip:"+ip,40);Rate("email:"+email,10);
+   if(create){Rate("reg:"+ip,8);Require(Regex.IsMatch(user,@"^[a-z0-9][a-z0-9_.-]{2,19}$"),"Choose a 3-20 character username.");}
+   p=data.People.FirstOrDefault(a=>a.Email==email);
+  }
+  string salt=p?.Salt??Wire.RandomKey(),hash=Engine.Hash(r.Pass,salt);
+  lock(gate){
+   if(create){
+    Require(!data.People.Any(x=>x.Email==email||x.User==user),"Gmail address or username in use.");
+    p=new Profile{Email=email,User=user,Salt=salt,Hash=hash};
+    data.People.Add(p);try{Commit();}catch{data.People.Remove(p);throw;}
+   }else Require(p!=null&&Engine.Same(p.Hash,hash),"Invalid Gmail address or CAD password.");
+   foreach(var t in accounts.Where(v=>v.Value.expiry<Wire.Now).Select(x=>x.Key).ToList())accounts.Remove(t);
+   var token=Wire.RandomKey();accounts[token]=(p,Wire.Now+3600);
+   return List(p,token);
+  }
+ }
+ public Reply Handle(Request r,string ip){
+  try{
+   if(r.Op=="signIn"||r.Op=="signUp")return Authenticate(r,ip);
+   Engine selected;
+   lock(gate){
+    if(r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="openServer"||r.Op=="leaveHub"){
+     Require(accounts.TryGetValue(r.Account??"",out var ticket)&&ticket.expiry>=Wire.Now,"Account session expired. Sign in again.");
+     if(r.Op=="leaveHub"){accounts.Remove(r.Account);return new Reply();}
+     var p=ticket.user;Rate("hub:"+p.User,30);
+     if(r.Op=="servers")return List(p);
+     if(r.Op=="newServer"){
+      Require(engines.Values.Count(x=>x.Membership(p.User)?.Role=="Administrator")<5,"Maximum of five owned servers.");
+      var c=Style(r.Server);c.Id=Guid.NewGuid().ToString("N");c.Invite=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+      var e=Start(c);
+      try{
+       var result=e.Join(p,r,true);
+       data.Worlds.Add(c);Commit();return result;
+      }catch{data.Worlds.Remove(c);engines.Remove(c.Id);e.Dispose();throw;}
+     }
+     bool invite=r.Op=="joinServer";
+     var world=data.Worlds.FirstOrDefault(x=>invite?x.Invite==r.Access?.Trim().ToUpperInvariant():x.Id==r.Id);
+     Require(world!=null,"No matching server. Check the invite code.");
+     return engines[world.Id].Join(p,r,false,invite);
+    }
+    var raw=(r.Token??"").Split('.');
+    if(raw.Length!=2||!engines.TryGetValue(raw[0],out selected))return new Reply{Expired=true,Error="Sign in with the latest AetherDispatch client."};
+    r.Token=raw[1];
+    Require(!new[]{"register","setup","login","exercise","samples"}.Contains(r.Op),"Unsupported operation.");
+    if(r.Op=="style"||r.Op=="linkOwner"){
+     var check=selected.Execute(new Request{Token=r.Token,Op="poll",Version=-1},ip);
+     Require(check.View!=null&&Wire.Admin(check.View.Me),"Administrator required.");
+     if(r.Op=="linkOwner"){
+      Require(Engine.Same(secret,r.Key),"Original host authorization required.");
+      r.Op="gameKey";r.Key=Environment.GetEnvironmentVariable("ERLC_SERVER_KEY");
+     }else{
+      var next=Style(r.Server);var old=selected.community;
+      next.Id=old.Id;next.Invite=r.Value=="rotate"?Convert.ToHexString(RandomNumberGenerator.GetBytes(8)):old.Invite;
+      int index=data.Worlds.IndexOf(old);data.Worlds[index]=next;
+      try{Commit();}catch{data.Worlds[index]=old;throw;}
+      selected.RefreshName(next);return new Reply{Info="Server settings saved."};
+     }
+    }
+   }
+   return selected.Execute(r,ip);
+  }catch(Reject e){return new Reply{Error=e.Message};}
+  catch(Exception ex){Console.WriteLine("Request failed: "+ex.GetType().Name);return new Reply{Error="Unable to complete request. Check host storage."};}
+ }
+ public void Dispose(){foreach(var e in engines.Values)e.Dispose();}
+}
+}
+

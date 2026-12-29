@@ -14,10 +14,18 @@ var key=Environment.GetEnvironmentVariable("AETHER_SETUP_KEY");
 if(key==null||key.Length<32)throw new Exception("Owner setup token is required.");
 Directory.CreateDirectory(root);
 SnapshotStore.Restore(root);
-using var engine=new Engine(root,key,false);
+using var engine=new Hub(root,key);
+var probe=new GameFeed();
+probe.Read(out _,out _,out _);
+_ = Task.Run(async ()=>{
+ try{using var http=new System.Net.Http.HttpClient();
+ using var response=await http.GetAsync("https://api.erlc.gg/maps/fall_postals.png",System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+ Console.WriteLine("ERLC postal map: "+(int)response.StatusCode+" / "+response.Content.Headers.ContentType);}
+ catch{Console.WriteLine("ERLC postal map unavailable");}
+});
 var hashing=new SemaphoreSlim(4);
-app.MapGet("/",()=>Results.Text("Carolina Roleplay | AetherDispatch Pro 17.2 | Open the Windows tablet to sign in."));
-app.MapGet("/health",()=>Results.Json(new{online=true,community="Carolina Roleplay",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
+app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.1 | Open the Windows tablet to sign in."));
+app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.1",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
 app.MapPost("/cad",async (HttpContext ctx)=>{
  var req=ctx.Request;
  ctx.Response.Headers["Cache-Control"]="no-store";
@@ -27,13 +35,14 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  Request r;
  try{r=Wire.Read<Request>(input.ToArray());}catch{return Results.BadRequest();}
  if(r==null||input.Length>16384&&r.Op!="voice"&&r.Op!="clipPart")return Results.BadRequest();
- bool auth=r.Op=="login"||r.Op=="setup"||r.Op=="register";
+ bool auth=r.Op=="signUp"||r.Op=="signIn";
  if(auth&&!hashing.Wait(0))return Results.StatusCode(429);
  try{
   var ip=ctx.Connection.RemoteIpAddress?.ToString()??"unknown";
   var forwarded=req.Headers["X-Forwarded-For"].ToString().Split(',').Last().Trim();
   if(System.Net.IPAddress.TryParse(forwarded,out var remote))ip=remote.ToString();
-  return Results.Bytes(Wire.Write(engine.Execute(r,ip)),"application/json");
+  return Results.Bytes(Wire.Write(engine.Handle(r,ip)),"application/json");
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+

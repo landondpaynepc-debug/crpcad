@@ -9,7 +9,7 @@ using System.Xml;
 using System.Xml.Linq;
 using System.Globalization;
 namespace Aether {
-public static class GameFeed {
+public class GameFeed {
  public class Server {public string Name;public int CurrentPlayers,MaxPlayers;public Player[] Players;}
  public class Player {
   public string PlayerName,Identifier,Team,Callsign,Place,Identity;
@@ -58,7 +58,7 @@ public static class GameFeed {
    var postal=Field(loc,"PostalCode","Postal");
    var p=new Player{PlayerName=parts[0],Identifier=name,Identity=key,Team=team,Callsign=Field(e,"Callsign","Call_sign","UnitNumber"),
     Place=((place??"")+(postal==null?"":"  #"+postal)).Trim(),
-    X=Number(Field(coords,"X","CoordinateX","PositionX","CoordX")??Field(e,"CoordinateX","PositionX")),Z=Number(Field(coords,"Z","CoordinateZ","PositionZ","CoordZ")??Field(e,"CoordinateZ","PositionZ")??Field(coords,"Y","CoordinateY"))};
+    X=Number(Field(coords,"X","LocationX","CoordinateX","PositionX","CoordX")??Field(e,"CoordinateX","PositionX")),Z=Number(Field(coords,"Z","LocationZ","CoordinateZ","PositionZ","CoordZ")??Field(e,"CoordinateZ","PositionZ")??Field(coords,"Y","CoordinateY"))};
    players.Add(p);
   }
   var server=Child(root,"Server","ServerInfo")??root;
@@ -71,23 +71,28 @@ public static class GameFeed {
   var names=(s.Players??new Player[0]).Where(p=>p!=null&&Team(p.Team)!=""&&Wire.Dept(user,Team(p.Team))).Select(p=>Team(p.Team)+"    "+(p.Callsign??"")+"    "+p.Username).ToArray();
   return s.Name+"    /    "+s.CurrentPlayers+" online\n\n"+(names.Length==0?"No matching department members on duty.":String.Join("\n",names));
  }
- static readonly object sync=new object();
- static string hostKey,error="";
- static long until,stamp,generation,serial;
- static bool refreshing;
- static Server snapshot;
- public static void Configure(string value){
+ public static readonly GameFeed Default=new GameFeed();
+ public Action<string> Accepted;
+ public bool Private;
+ readonly object sync=new object();
+ string hostKey,error="",validation="";
+ long until,stamp,generation,serial;
+ bool refreshing;
+ Server snapshot;
+ public static void Configure(string value){Default.Use(value);}
+ public void Use(string value){
   lock(sync){hostKey=value;generation++;serial++;snapshot=null;until=stamp=0;error="";refreshing=false;}
  }
 #if TEST
- public static void Fixture(Server s,int age=0,bool failed=false){
+ public static void Fixture(Server s,int age=0,bool failed=false){Default.TestFeed(s,age,failed);}
+ public void TestFeed(Server s,int age=0,bool failed=false){
   lock(sync){if(refreshing)throw new InvalidOperationException();snapshot=s;stamp=Wire.Now-age;serial++;error=failed?"Test interruption":"";}
  }
 #endif
- public static Server Read(out long revision,out string status,out long received){
+ public Server Read(out long revision,out string status,out long received){
   lock(sync){
 #if !TEST
-   string key=hostKey??Environment.GetEnvironmentVariable("ERLC_SERVER_KEY");
+   string key=(hostKey??(Private?null:Environment.GetEnvironmentVariable("ERLC_SERVER_KEY")))?.Trim();
    if(string.IsNullOrWhiteSpace(key)){status="OFFLINE";received=0;revision=serial;return null;}
    if(Wire.Now>=until&&!refreshing){
     refreshing=true;long current=generation;Task.Run(()=>Fetch(key,current));
@@ -99,19 +104,37 @@ public static class GameFeed {
    return valid?snapshot:null;
   }
  }
- public static string Get(Member user){
+ public string Get(Member user){
   if(Wire.Civil(user))return "Staff only.";
   long v,t;string state;var s=Read(out v,out state,out t);
   lock(sync){
-   if(state=="OFFLINE")return "No ER:LC key configured on this host. A host administrator can connect the server here or set ERLC_SERVER_KEY privately.";
-   return state+(t>0?"   /   Last update "+Wire.Date(t).ToString("HH:mm:ss"):"")+"\n"+error+"\n"+(s!=null?Describe(s,user):"Waiting for a complete player list.");
+   if(state=="OFFLINE")return validation!=""?validation:"No ER:LC key connected. A server administrator can link this community below.";
+   return validation+"\n"+state+(t>0?"   /   Last update "+Wire.Date(t).ToString("HH:mm:ss"):"")+"\n"+error+"\n"+(s!=null?Describe(s,user):"Waiting for a complete player list.");
   }
  }
- static void Fetch(string key,long current){
+ public void TryReplacement(string key){
+  lock(sync){if(refreshing)throw new Reject("A roster check is running. Try again shortly.");
+   refreshing=true;validation="Checking new key...";long current=generation;
+   Task.Run(()=>Fetch(key,current,true));
+  }
+ }
+ public static string Explain(int http,int code){
+  switch(code){
+   case 1001:return "ER:LC cannot reach the game server.";
+   case 2000:case 2001:case 2002:return "Invalid or expired Server-Key. Replace it in ER:LC settings.";
+   case 2004:return "ER:LC blocked the server key. Contact PRC support.";
+   case 3002:return "Start the private game server first.";
+   case 4000:return "Access denied. Review server API permissions and trusted IPs in the ER:LC dashboard.";
+   case 4001:return "Rate limit reached.";
+   case 9999:return "Restart the game server to update its API module.";
+   default:return http==403||http==401?"Access denied. Check the private Server-Key and permissions in ER:LC.":"Roster temporarily unavailable.";
+  }
+ }
+ void Fetch(string key,long current,bool replace=false){
   Server result=null;string failure="";int delay=10;
   try{
-   var req=(HttpWebRequest)WebRequest.Create("https://api.policeroleplay.community/v2/server?Players=true");
-   req.Method="GET";req.Headers["Server-Key"]=key;req.UserAgent="AetherDispatchPro/17.2";req.AllowAutoRedirect=false;req.Timeout=8000;req.ReadWriteTimeout=8000;
+   var req=(HttpWebRequest)WebRequest.Create("https://api.erlc.gg/v2/server?Players=true");
+   req.Method="GET";req.Accept="application/json";req.ContentType="application/json";req.AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate;req.Headers["Server-Key"]=key;req.UserAgent="AetherDispatchPro/17.2.1";req.AllowAutoRedirect=false;req.Timeout=8000;req.ReadWriteTimeout=8000;
    using(var res=(HttpWebResponse)req.GetResponse())using(var s=res.GetResponseStream())result=Parse(s);
   }catch(Exception ex){
    var web=ex as WebException;var res=web==null?null:web.Response as HttpWebResponse;
@@ -119,17 +142,30 @@ public static class GameFeed {
    if(res!=null){using(res){
     int code=(int)res.StatusCode;
     delay=code==401||code==403?90:code==429?Math.Max(60,Math.Min(3600,CountOf(res.Headers["Retry-After"],60))):20;
-    failure="ER:LC returned HTTP "+code+". Check the key and server permissions. Retrying in "+delay+" s.";
+    int reason=0;
+    try{using(var reader=JsonReaderWriterFactory.CreateJsonReader(res.GetResponseStream(),new XmlDictionaryReaderQuotas{MaxDepth=8,MaxStringContentLength=2048})){reason=CountOf(Field(XElement.Load(reader),"code","errorCode"),0);}}catch{}
+    failure="ER:LC HTTP "+code+(reason>0?"  /  "+reason:"")+". "+Explain(code,reason);
    }}
   }finally{
    lock(sync){if(generation==current){
+    if(replace&&result!=null){
+     try{Accepted?.Invoke(key);hostKey=key;validation="Server key accepted.";}
+     catch{result=null;failure="Unable to save the key.";}
+    }
+#if CLOUD
+    if(replace||serial<=1||error!=failure)Console.WriteLine("ERLC status: "+(result!=null?"roster accepted":failure));
+#endif
+    if(replace&&result==null){validation="New key not applied. "+failure;refreshing=false;}
+    else{
     if(result!=null){snapshot=result;stamp=Wire.Now;}
-    error=failure;serial++;until=Wire.Now+delay;refreshing=false;
+    error=failure;serial++;until=Wire.Now+delay;refreshing=false;}
    }}
   }
  }
 }
 }
+
+
 
 
 

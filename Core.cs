@@ -11,6 +11,8 @@ public class Member {public string PlayerKey="";public string Name="", Departmen
 public class Credential {public Member User;public string Hash,Salt,Seed; public long LastCode;}
 public class Incident {
  public string Id="",Agency="",Kind="",Address="",Detail="",Owner="",Outcome="",Zone="",Tasks="";
+ public string PanicSign=""; public bool NoFix;
+ public bool Emergency {get{return !string.IsNullOrEmpty(PanicSign);}}
  public string RequesterId="",LastCleared="";public List<string> Partners=new List<string>();
  public int Priority,Rev,X,Y,Alarm=1; public bool CivilianCall,Patched; public string Routed="";
  public long Time,Dispatched,Closed,Escalate;
@@ -30,7 +32,12 @@ public class Unit {
 public class Entry {public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
 public class Card {public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
 public class Policy {public string Agency="",Types="",Steps="";public int Speed=32,Crew=1;}
+public class Community {
+ public string Name="",Id="",Color="#133A78",Invite="",Role="",State="";
+ public string[] Departments;
+}
 public class Board {
+ public Community Server;
  public List<Clip> Clips=new List<Clip>();
  public long Version,Now,Scenario,Received;
  public string Feed="";public int Anchors;
@@ -47,11 +54,11 @@ public class Database {
  public List<Anchor> Anchors;
  public int Revision;
  public List<Credential> Users=new List<Credential>();public Board Data=new Board();public int Sequence;}
-public class Request {public string GameId="";public double WorldX,WorldZ;
+public class Request {public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
-public class Reply {public string Error="",Token="",Info="";public Board View;public bool Expired;}
+public class Reply {public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
 public static class Wire {
  public static byte[] Write<T>(T obj){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,obj);return s.ToArray();}}
  public static T Read<T>(byte[] data){using(var s=new MemoryStream(data))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(s);}
@@ -92,7 +99,7 @@ public static class Wire {
  public static double Distance(Unit u,Incident c){return Math.Sqrt((u.X-c.X)*(u.X-c.X)+(u.Y-c.Y)*(u.Y-c.Y))/60;}
  public static int Eta(Unit u,Incident c,Policy p){return Math.Max(1,(int)Math.Ceiling(60*Distance(u,c)/p.Speed));}
  public static List<Unit> Suggest(Board b,Incident c,Member m){
-  return b.Units.Where(u=>u.Located&&c.Shared(u.Department)&&Dept(m,u.Department)&&u.State=="Available")
+  return b.Units.Where(u=>!c.NoFix&&u.Located&&c.Shared(u.Department)&&Dept(m,u.Department)&&u.State=="Available")
    .Where(u=>{var p=b.Rules.First(r=>r.Agency==u.Department);return u.Crew>=p.Crew&&p.Types.Split(',').Select(z=>z.Trim().ToLowerInvariant()).Contains(u.Type.ToLowerInvariant());})
    .OrderBy(u=>u.Department==c.Agency?0:1)
    .ThenBy(u=>u.Type==(c.Kind=="Medical emergency"?"Medic":c.Kind=="Structure fire"?"Engine":c.Kind=="Search and rescue"?"K9":c.Kind=="Tow request"?"Tow":"")?0:1)
@@ -105,6 +112,8 @@ public partial class Engine:IDisposable {
  readonly object gate=new object();
  readonly Dictionary<string,Session> Sessions=new Dictionary<string,Session>();
  readonly Dictionary<string,Queue<long>> attempts=new Dictionary<string,Queue<long>>();
+ internal GameFeed source=GameFeed.Default;
+ internal Community community;
  readonly string path,setup;readonly FileStream lease;
  Database db;Board B {get{return db.Data;}}
  static void Check(bool ok,string msg){if(!ok)throw new Reject(msg);}
@@ -189,7 +198,7 @@ public partial class Engine:IDisposable {
   }catch(IOException){}catch(UnauthorizedAccessException){}
  }
  string Issue(string n){var t=Wire.RandomKey();Sessions[t]=new Session{Name=n,Until=Wire.Now+43200};return t;}
- static string Hash(string pwd,string salt){
+ internal static string Hash(string pwd,string salt){
 #if CLOUD
   return Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(pwd,Convert.FromBase64String(salt),600000,HashAlgorithmName.SHA256,32));
 #else
@@ -199,7 +208,7 @@ public partial class Engine:IDisposable {
   finally{Array.Clear(pw,0,pw.Length);BCryptCloseAlgorithmProvider(alg,0);}
 #endif
  }
- static bool Same(string a,string b){if(a==null||b==null||a.Length!=b.Length)return false;int diff=0;for(int i=0;i<a.Length;i++)diff|=a[i]^b[i];return diff==0;}
+ internal static bool Same(string a,string b){if(a==null||b==null||a.Length!=b.Length)return false;int diff=0;for(int i=0;i<a.Length;i++)diff|=a[i]^b[i];return diff==0;}
  void Limit(string key,int count){
   if(!attempts.ContainsKey(key))attempts[key]=new Queue<long>();var q=attempts[key];
   while(q.Count>0&&q.Peek()<Wire.Now-60)q.Dequeue();
@@ -235,6 +244,9 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
+
+
 
 
 
