@@ -6,16 +6,48 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 namespace Aether {
-public class Profile {public string Email,User,Hash,Salt,Display="",Ban="";}
+public class Profile {public string TeamRole="";public string Email,User,Hash,Salt,Display="",Ban="";}
 public class DirectoryData {
  public string Operator="";public List<string> Actions=new();
  public List<Profile> People=new();
  public List<Community> Worlds=new();
 }
 public partial class Engine {
+ internal Reply EnterPlatform(string name,string role,string reason,string pin){
+  lock(gate){
+   var cred=db.Users.FirstOrDefault(x=>x.User.Name==name);
+   if(!string.IsNullOrEmpty(cred?.Seed)){Limit("pin:"+name,8);VerifyPin(cred,pin);}
+   Log(name,"ADMIN","","Platform admin entry",role+" / "+reason);Save();
+   var ticket=Issue(name);var session=Sessions[ticket];session.Until=Wire.Now+3600;
+   session.Platform=new Member{Name=name,Department="ALL",Role="Administrator",TeamRole=role,State="Active"};
+   return new Reply{Token=community.Id+"."+ticket};
+  }
+ }
+ internal void RevokePlatform(string name){
+  lock(gate){
+   var keys=Sessions.Where(x=>x.Value.Name==name&&x.Value.Platform!=null).Select(x=>x.Key).ToArray();
+   if(keys.Length==0)return;
+   foreach(var key in keys){var session=Sessions[key];Sessions.Remove(key);FinishShift(session,"Platform role changed");}
+   Log(name,"ADMIN","","Platform admin exit","Platform role changed");Save();
+  }
+ }
+ internal Reply Inspect(string name,string reason,long since){
+  lock(gate){
+   if(reason!=null){Log(name,"ADMIN","","Platform CAD access",reason);Save();}
+   if(since==B.Version)return new Reply();
+   var view=new Board{
+    Server=new Community{Id=community.Id,Name=community.Name,Color=community.Color,Departments=community.Departments},
+    Version=B.Version,Now=Wire.Now,Received=received,Feed=feed,
+    Units=B.Units,Calls=B.Calls.Where(x=>x.Closed==0).OrderBy(x=>x.Priority).ToList(),
+    Members=db.Users.Select(x=>new Member{Name=x.User.Name,Role=x.User.Role,State=x.User.State,Department=x.User.Department,Unit=x.User.Unit}).ToList(),
+    Log=B.Log.OrderByDescending(x=>x.Time).Take(250).Select(x=>new Entry{Time=x.Time,Who=x.Who,Agency=x.Agency,Action=x.Action,Call=x.Call,Text=x.Action=="Platform CAD access"?x.Text:""}).ToList()
+   };
+   return new Reply{View=Wire.Copy(view)};
+  }
+ }
  internal void LogoutMember(string name){lock(gate){bool active=Sessions.Values.Any(s=>s.Name==name&&s.ShiftStart!=0);Revoke(name);if(active)Save();}}
  internal Member SignedIn(string token){
-  lock(gate){if(!Sessions.TryGetValue(token,out var session)||session.Until<Wire.Now)return null;return db.Users.First(x=>x.User.Name==session.Name).User;}
+  lock(gate){if(!Sessions.TryGetValue(token,out var session)||session.Until<Wire.Now)return null;return session.Platform??db.Users.First(x=>x.User.Name==session.Name).User;}
  }
  internal Member Membership(string name){lock(gate)return db.Users.FirstOrDefault(c=>c.User.Name==name)?.User;}
  internal void RefreshName(Community c){lock(gate){community=c;Save();}}
@@ -41,6 +73,12 @@ public sealed class Hub:IDisposable {
  readonly object gate=new(),io=new();
  readonly Dictionary<string,Engine> engines=new();
  readonly Dictionary<string,(Profile user,long expiry)> accounts=new();
+ readonly Dictionary<string,(string server,long expiry)> inspections=new();
+ void EndTicket(string key){accounts.Remove(key);inspections.Remove(key);}
+ static readonly string[] TeamRoles={"Support","Developer","Core Team"};
+ string Team(Profile p)=>data.Operator==p.User?"Owner":TeamRoles.Contains(p.TeamRole)?p.TeamRole:"";
+ bool IsOperator(Profile p)=>Team(p)!="";
+ bool Full(Profile p)=>Team(p) is "Developer" or "Core Team" or "Owner";
  readonly Dictionary<string,Queue<long>> limits=new();
  readonly string root,secret; DirectoryData data;
  public Hub(string path,string master){
@@ -102,7 +140,7 @@ public sealed class Hub:IDisposable {
    var u=engines[c.Id].Membership(p.User);
    if(u!=null)memberships.Add(new Community{Id=c.Id,Name=c.Name,State=u.State,Role=u.Role,Color=c.Color});
   }
-  return new Reply{Display=p.Display,Owner=data.Operator==p.User,Servers=memberships.ToArray(),Token=token,Info=p.User};
+  return new Reply{Display=p.Display,Owner=data.Operator==p.User,TeamRole=Team(p),PlatformAdmin=IsOperator(p),Servers=memberships.ToArray(),Token=token,Info=p.User};
  }
  Reply Authenticate(Request r,string ip){
   var email=(r.Email??"").Trim().ToLowerInvariant();
@@ -124,7 +162,7 @@ public sealed class Hub:IDisposable {
     data.People.Add(p);try{Commit();}catch{data.People.Remove(p);throw;}
    }else Require(p!=null&&Engine.Same(p.Hash,hash),"Invalid Gmail address or CAD password.");
    Require(string.IsNullOrEmpty(p.Ban),"Account banned from AetherDispatch. Contact the platform owner.");
-   foreach(var t in accounts.Where(v=>v.Value.expiry<Wire.Now).Select(x=>x.Key).ToList())accounts.Remove(t);
+   foreach(var t in accounts.Where(v=>v.Value.expiry<Wire.Now).Select(x=>x.Key).ToList())EndTicket(t);
    var token=Wire.RandomKey();accounts[token]=(p,Wire.Now+3600);
    return List(p,token);
   }
@@ -151,22 +189,63 @@ public sealed class Hub:IDisposable {
    data.Operator=p.User;
    try{Commit();}catch{data.Operator="";throw;}
   }
-  Require(data.Operator==p.User,"Platform owner only.");
-  if(r.Value=="ban"||r.Value=="unban"){
+  bool owner=data.Operator==p.User;
+  Require(IsOperator(p),"Platform administrator required.");
+  if(r.Value=="grant"||r.Value=="revoke"){
+   Require(owner,"Only the platform owner can change administrators.");
    var target=data.People.FirstOrDefault(a=>a.User==r.Name);
-   Require(target!=null&&target!=p,"Select another user.");
+   Require(target!=null&&target!=p&&string.IsNullOrEmpty(target.Ban),"Choose another active account.");
+   bool grant=r.Value=="grant";
+   var prior=Team(target);
+   var next=grant?r.Role:"";
+   Require(!grant||TeamRoles.Contains(next),"Choose Support, Developer or Core Team.");
+   Require(prior==(r.Code??"")&&prior!=next,"Permissions changed. Refresh the list.");
+   string reason=Label(r.Text,180);
+   target.TeamRole=next;
+   data.Actions.Add(Wire.Now+" / "+p.User+" / "+(prior==""?"Member":prior)+" to "+(grant?next:"Member")+" / "+target.User+" / "+reason);
+   try{Commit();}catch{target.TeamRole=prior;data.Actions.RemoveAt(data.Actions.Count-1);throw;}
+   foreach(var t in accounts.Where(a=>a.Value.user==target).Select(a=>a.Key).ToList())EndTicket(t);
+   foreach(var e in engines.Values)e.RevokePlatform(target.User);
+  }
+  if(r.Value=="enterCAD"){
+   Require(Full(p),"Support access is read-only.");
+   Require(engines.TryGetValue(r.Id??"",out var engine),"Server unavailable.");
+   var reason=Label(r.Text,180);
+   data.Actions.Add(Wire.Now+" / "+p.User+" / Requested admin access / "+engine.community.Name+" ["+r.Id+"] / "+reason);
+   try{Commit();}catch{data.Actions.RemoveAt(data.Actions.Count-1);throw;}
+   return engine.EnterPlatform(p.User,Team(p),reason,r.Code);
+  }
+  if(r.Value=="inspect"||r.Value=="refreshCAD"){
+   Require(engines.TryGetValue(r.Id??"",out var engine),"Server unavailable.");
+   if(r.Value=="inspect"){
+    var reason=Label(r.Text,180);
+    data.Actions.Add(Wire.Now+" / "+p.User+" / Opened CAD / "+engine.community.Name+" ["+r.Id+"] / "+reason);
+    try{Commit();}catch{data.Actions.RemoveAt(data.Actions.Count-1);throw;}
+    var opened=engine.Inspect(p.User,reason,-1);
+    inspections[r.Account]=(r.Id,Wire.Now+900);
+    return opened;
+   }
+   Require(inspections.TryGetValue(r.Account,out var v)&&v.expiry>Wire.Now&&v.server==r.Id,"Access ended. Reopen this CAD from Servers.");
+   return engine.Inspect(p.User,null,r.Version);
+  }
+  if(r.Value=="closeCAD"){inspections.Remove(r.Account);return new Reply();}
+  if(r.Value=="")inspections.Remove(r.Account);
+  if(r.Value=="ban"||r.Value=="unban"){
+   Require(Full(p),"Support access is read-only.");
+   var target=data.People.FirstOrDefault(a=>a.User==r.Name);
+   Require(target!=null&&target!=p&&!IsOperator(target),"Platform staff cannot be banned. Remove admin access first.");
    var prior=target.Ban;
    target.Ban=r.Value=="ban"?Label(r.Text,180):"";
    data.Actions.Add(Wire.Now+" / "+p.User+" / "+r.Value+" / "+target.User+" / "+target.Ban);
    try{Commit();}catch{target.Ban=prior;data.Actions.RemoveAt(data.Actions.Count-1);throw;}
    if(r.Value=="ban"){
-    foreach(var t in accounts.Where(a=>a.Value.user==target).Select(a=>a.Key).ToList())accounts.Remove(t);
+    foreach(var t in accounts.Where(a=>a.Value.user==target).Select(a=>a.Key).ToList())EndTicket(t);
     foreach(var e in engines.Values)e.LogoutMember(target.User);
    }
   }
-  var people=data.People.Select(a=>new PlatformMember{Name=a.User,Banned=!string.IsNullOrEmpty(a.Ban),Reason=a.Ban,Count=engines.Values.Count(e=>e.Membership(a.User)!=null)}).ToArray();
+  var people=data.People.Select(a=>new PlatformMember{TeamRole=Team(a),PlatformAdmin=IsOperator(a),PlatformOwner=data.Operator==a.User,Name=a.User,Banned=!string.IsNullOrEmpty(a.Ban),Reason=Full(p)?a.Ban:"",Count=engines.Values.Count(e=>e.Membership(a.User)!=null)}).ToArray();
   var servers=data.Worlds.Select(c=>new Community{Name=c.Name,Id=c.Id,Role=string.Join(", ",data.People.Where(a=>engines[c.Id].Membership(a.User)?.Role=="Administrator").Select(a=>a.User)),State=people.Count(x=>engines[c.Id].Membership(x.Name)!=null).ToString()}).ToArray();
-  return new Reply{People=people,Servers=servers,Owner=true};
+  return new Reply{Info=p.User,People=people,Servers=servers,TeamRole=Team(p),Owner=owner,PlatformAdmin=true,History=Full(p)?data.Actions.AsEnumerable().Reverse().Take(200).ToArray():Array.Empty<string>()};
  }
  public Reply Handle(Request r,string ip){
   try{
@@ -175,7 +254,7 @@ public sealed class Hub:IDisposable {
    lock(gate){
     if(r.Op=="platform"||r.Op=="profile"||r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="openServer"||r.Op=="leaveHub"){
      Require(accounts.TryGetValue(r.Account??"",out var ticket)&&ticket.expiry>=Wire.Now,"Account session expired. Sign in again.");
-     if(r.Op=="leaveHub"){accounts.Remove(r.Account);return new Reply();}
+     if(r.Op=="leaveHub"){EndTicket(r.Account);return new Reply();}
      var p=ticket.user;Rate("hub:"+p.User,30);
      Require(string.IsNullOrEmpty(p.Ban),"Access revoked.");
      if(r.Op=="platform")return Platform(p,r);
@@ -228,6 +307,8 @@ public sealed class Hub:IDisposable {
  public void Dispose(){foreach(var e in engines.Values)e.Dispose();}
 }
 }
+
+
 
 
 

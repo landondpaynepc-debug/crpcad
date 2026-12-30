@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Runtime.Serialization.Json;
 using System.Text.RegularExpressions;
 namespace Aether {
-public class Member {public string PlayerKey="";public string Name="", Department="", Role="", State="", Unit="";}
+public class Member {public string TeamRole;public string PlayerKey="";public string Name="", Department="", Role="", State="", Unit="";}
 public class Credential {public Member User;public string Hash,Salt,Seed; public long LastCode;}
 public class Incident {
  public string Id="",Agency="",Kind="",Address="",Detail="",Owner="",Outcome="",Zone="",Tasks="";
@@ -39,7 +39,7 @@ public class Card {
  public CivilPermit[] Licenses;
  public string Id="",Owner="",Type="",Key="",Description="",Agency="",Link="",Subject=""; public long Cleared;public string Resolution="";public long Time;}
 public class Policy {public string Agency="",Types="",Steps="";public int Speed=32,Crew=1;}
-public class PlatformMember {public string Name,Reason;public bool Banned;public int Count;}
+public class PlatformMember {public string TeamRole;public bool PlatformAdmin,PlatformOwner;public string Name,Reason;public bool Banned;public int Count;}
 public class Community {
  public string Artwork="";
  public string[] Logos;
@@ -72,7 +72,7 @@ public class Request {public string[] Identity;public string Photo;public int Po
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
-public class Reply {public int UploadOffset,BlockSize;public long ShiftStart,Elapsed;public ShiftTotal[] Ranking;public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
+public class Reply {public string TeamRole;public bool PlatformAdmin;public string[] History;public int UploadOffset,BlockSize;public long ShiftStart,Elapsed;public ShiftTotal[] Ranking;public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
 public static class Wire {
  public static byte[] Write<T>(T obj){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,obj);return s.ToArray();}}
  public static T Read<T>(byte[] data){using(var s=new MemoryStream(data))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(s);}
@@ -128,7 +128,7 @@ public static class Wire {
  }
 }
 class Reject:Exception {public Reject(string s):base(s){}}
-class Session {public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
+class Session {public Member Platform;public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
 public partial class Engine:IDisposable {
  readonly object gate=new object();
  readonly Dictionary<string,Session> Sessions=new Dictionary<string,Session>();
@@ -266,6 +266,8 @@ public partial class Engine:IDisposable {
  }
 }
 }
+
+
 
 
 

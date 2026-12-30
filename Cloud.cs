@@ -14,7 +14,7 @@ var key=Environment.GetEnvironmentVariable("AETHER_SETUP_KEY");
 if(key==null||key.Length<32)throw new Exception("Owner setup token is required.");
 Directory.CreateDirectory(root);
 SnapshotStore.Restore(root);
-Console.WriteLine("Aether 17.2.4 database ready = "+SnapshotStore.Persistent);
+Console.WriteLine("Aether 17.2.4.1 database ready = "+SnapshotStore.Persistent);
 using var engine=new Hub(root,key);
 var probe=new GameFeed();
 probe.Read(out _,out _,out _);
@@ -25,16 +25,16 @@ _ = Task.Run(async ()=>{
  catch{Console.WriteLine("ERLC postal map unavailable");}
 });
 var hashing=new SemaphoreSlim(4);
-const string updateVersion="17.2.4",expected="2289CD05E23FEB50A7012A80ADF35353F827CC929851A9CDA94F8BFD8A1482EF";
+const string updateVersion="17.2.4.1",expected="B9F21393A7AF1007D09CF65C68462315AC2C5C408189912A7DB0AAC2C0EF8A50";
 string published="";
 _ = Task.Run(async ()=>{
  using var client=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromMinutes(3)};
- client.DefaultRequestHeaders.UserAgent.ParseAdd("AetherDispatch-ReleaseCheck/17.2.4");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("AetherDispatch-ReleaseCheck/17.2.4.1");
  while(true){
   try{
    using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(3));
    using var release=await client.GetAsync("https://github.com/landondpaynepc-debug/crpcad/releases/download/v"+updateVersion+"/AetherDispatchPro.exe",System.Net.Http.HttpCompletionOption.ResponseHeadersRead,stop.Token);
-   if(release.IsSuccessStatusCode&&release.Content.Headers.ContentLength==76166656){
+   if(release.IsSuccessStatusCode&&release.Content.Headers.ContentLength==76172288){
     using var stream=await release.Content.ReadAsStreamAsync(stop.Token);
     var hash=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream,stop.Token));
     if(hash==expected){Volatile.Write(ref published,hash);Console.WriteLine("Settings release verified "+updateVersion);break;}
@@ -48,10 +48,10 @@ _ = Task.Run(async ()=>{
 app.MapGet("/updates",(HttpContext ctx)=>{
  ctx.Response.Headers["Cache-Control"]="no-store";
  var hash=Volatile.Read(ref published);
- return Results.Json(new {Version=hash==""?"17.2.3":updateVersion,Sha256=hash},new System.Text.Json.JsonSerializerOptions{PropertyNamingPolicy=null});
+ return Results.Json(new {Version=hash==""?"17.2.4":updateVersion,Sha256=hash==""?"2289CD05E23FEB50A7012A80ADF35353F827CC929851A9CDA94F8BFD8A1482EF":hash},new System.Text.Json.JsonSerializerOptions{PropertyNamingPolicy=null});
 });
-app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.4 | Open the Windows tablet to sign in."));
-app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.4",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
+app.MapGet("/",()=>Results.Text("AetherDispatch Pro 17.2.4.1 | Open the Windows tablet to sign in."));
+app.MapGet("/health",()=>Results.Json(new{online=true,version="17.2.4.1",storage=SnapshotStore.Persistent?"postgres":"temporary"}));
 app.MapPost("/cad",async (HttpContext ctx)=>{
  var req=ctx.Request;
  ctx.Response.Headers["Cache-Control"]="no-store";
@@ -71,6 +71,7 @@ app.MapPost("/cad",async (HttpContext ctx)=>{
  }finally{if(auth)hashing.Release();}
 });
 app.Run("http://0.0.0.0:"+(Environment.GetEnvironmentVariable("PORT")??"10000"));
+
 
 
 
