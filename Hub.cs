@@ -13,13 +13,14 @@ public class DirectoryData {
  public List<Community> Worlds=new();
 }
 public partial class Engine {
- internal Reply EnterPlatform(string name,string role,string reason,string pin){
+ internal Reply EnterPlatform(string name,string role,string reason,string pin,string department=null){
   lock(gate){
    var cred=db.Users.FirstOrDefault(x=>x.User.Name==name);
+   Check(cred?.User.State!="Disabled","Access disabled by this server.");
    if(!string.IsNullOrEmpty(cred?.Seed)){Limit("pin:"+name,8);VerifyPin(cred,pin);}
-   Log(name,"ADMIN","","Platform admin entry",role+" / "+reason);Save();
+   Log(name,"ADMIN","",department==null?"Platform admin entry":department=="CIV"?"Platform civilian entry":"Platform field entry",role+" / "+reason);Save();
    var ticket=Issue(name);var session=Sessions[ticket];session.Until=Wire.Now+3600;
-   session.Platform=new Member{Name=name,Department="ALL",Role="Administrator",TeamRole=role,State="Active"};
+   session.Platform=new Member{Name=name,Department=department??"ALL",Role=department==null?"Administrator":department=="CIV"?"Civilian":"Field unit",TeamRole=role,State="Active"};
    return new Reply{Token=community.Id+"."+ticket};
   }
  }
@@ -51,21 +52,40 @@ public partial class Engine {
  }
  internal Member Membership(string name){lock(gate)return db.Users.FirstOrDefault(c=>c.User.Name==name)?.User;}
  internal void RefreshName(Community c){lock(gate){community=c;Save();}}
- internal Reply Join(Profile p,Request r,bool founder=false,bool invite=false){
+ internal Community Listing(string name){
+  lock(gate){
+   var cred=db.Users.FirstOrDefault(x=>x.User.Name==name);
+   long now=Wire.Now;
+   return new Community{Id=community.Id,Name=community.Name,Color=community.Color,Listed=community.Listed==true,
+    State=cred?.User.State??"",Role=cred?.User.Role??"",NeedsPin=!string.IsNullOrEmpty(cred?.Seed),
+    Online=Sessions.Values.Where(s=>s.Until>=now&&s.Seen>=now-90).Select(s=>s.Name).Distinct().Count()};
+  }
+ }
+ internal Reply Join(Profile p,Request r,bool founder=false,bool invite=false,bool civilian=false){
   lock(gate){
    var cred=db.Users.FirstOrDefault(x=>x.User.Name==p.User);
    if(cred==null){
-    Check(invite||founder,"Use an invite code to join.");
-    bool civil=!founder&&r.Role=="Civilian";
+    Check(invite||founder||civilian,"Use an invite code to join.");
+    bool civil=civilian||(!founder&&r.Role=="Civilian");
     var user=new Member{Name=p.User,Department=founder?"ALL":civil?"CIV":Choose(r.Agency,Wire.Agencies),Role=founder?"Administrator":civil?"Civilian":Choose(r.Role,Wire.Roles.Take(2).ToArray()),State=founder||civil?"Active":"Pending"};
     cred=new Credential{User=user,Hash="hub"};db.Users.Add(cred);
     Log(user.Name,"ADMIN","","Membership",user.Department+" / "+user.Role);Save();
    }
    Check(cred.User.State!="Disabled","Access disabled by this server.");
-   if(cred.User.State=="Pending")return new Reply{Info="Application pending administrator approval."};
    if(!string.IsNullOrEmpty(cred.Seed)){Limit("pin:"+p.User,8);VerifyPin(cred,r.Code);}
-   Log(p.User,"ADMIN","","Sign in","Account");Save();
-   return new Reply{Token=community.Id+"."+Issue(p.User)};
+   // A civilian can still apply for a department with the owner's code.
+   if(invite&&Wire.Civil(cred.User)&&r.Role!="Civilian"){
+    var role=Choose(r.Role,Wire.Roles.Take(2).ToArray());
+    var dept=Choose(r.Agency,Wire.Agencies);
+    Revoke(p.User);cred.User.Role=role;cred.User.Department=dept;cred.User.State="Pending";
+    Log(p.User,"ADMIN","","Department request",dept+" / "+role);Save();
+   }
+   if(!civilian&&cred.User.State=="Pending")return new Reply{Info="Application pending administrator approval."};
+   Log(p.User,"ADMIN","","Sign in",civilian?"Civilian":"Account");Save();
+   var ticket=Issue(p.User);
+   if(civilian&&!Wire.Civil(cred.User))
+    Sessions[ticket].Platform=new Member{Name=p.User,Department="CIV",Role="Civilian",State="Active"};
+   return new Reply{Token=community.Id+"."+ticket};
   }
  }
 }
@@ -135,12 +155,11 @@ public sealed class Hub:IDisposable {
   return code;
  }
  Reply List(Profile p,string token=""){
-  var memberships=new List<Community>();
-  foreach(var c in data.Worlds){
-   var u=engines[c.Id].Membership(p.User);
-   if(u!=null)memberships.Add(new Community{Id=c.Id,Name=c.Name,State=u.State,Role=u.Role,Color=c.Color});
-  }
-  return new Reply{Display=p.Display,Owner=data.Operator==p.User,TeamRole=Team(p),PlatformAdmin=IsOperator(p),Servers=memberships.ToArray(),Token=token,Info=p.User};
+  var cards=data.Worlds.Select(c=>engines[c.Id].Listing(p.User)).ToArray();
+  var available=cards.Where(c=>c.State!="Disabled"&&(c.Listed==true||IsOperator(p)))
+   .OrderByDescending(c=>c.Online).ThenBy(c=>c.Name).ToArray();
+  return new Reply{Display=p.Display,Owner=data.Operator==p.User,TeamRole=Team(p),PlatformAdmin=IsOperator(p),
+   Servers=cards.Where(c=>c.Role!="").ToArray(),Available=available,Token=token,Info=p.User};
  }
  Reply Authenticate(Request r,string ip){
   var email=(r.Email??"").Trim().ToLowerInvariant();
@@ -252,7 +271,7 @@ public sealed class Hub:IDisposable {
    if(r.Op=="signIn"||r.Op=="signUp")return Authenticate(r,ip);
    Engine selected;
    lock(gate){
-    if(r.Op=="platform"||r.Op=="profile"||r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="openServer"||r.Op=="leaveHub"){
+    if(r.Op=="platform"||r.Op=="profile"||r.Op=="servers"||r.Op=="newServer"||r.Op=="joinServer"||r.Op=="joinCivilian"||r.Op=="staffJoin"||r.Op=="openServer"||r.Op=="leaveHub"){
      Require(accounts.TryGetValue(r.Account??"",out var ticket)&&ticket.expiry>=Wire.Now,"Account session expired. Sign in again.");
      if(r.Op=="leaveHub"){EndTicket(r.Account);return new Reply();}
      var p=ticket.user;Rate("hub:"+p.User,30);
@@ -262,14 +281,29 @@ public sealed class Hub:IDisposable {
      if(r.Op=="servers")return List(p);
      if(r.Op=="newServer"){
       Require(engines.Values.Count(x=>x.Membership(p.User)?.Role=="Administrator")<5,"Maximum of five owned servers.");
-      var c=Style(r.Server);c.Id=Guid.NewGuid().ToString("N");c.Invite=JoinCode(r.Server.Invite);
+      var c=Style(r.Server);c.Listed=r.Server.Listed==true;c.Id=Guid.NewGuid().ToString("N");c.Invite=JoinCode(r.Server.Invite);
       var e=Start(c);
       try{
        var result=e.Join(p,r,true);
        data.Worlds.Add(c);Commit();return result;
       }catch{data.Worlds.Remove(c);engines.Remove(c.Id);e.Dispose();throw;}
      }
+     if(r.Op=="joinCivilian"||r.Op=="staffJoin"){
+      Require(engines.TryGetValue(r.Id??"",out var target),"Server unavailable.");
+      if(r.Op=="joinCivilian"){
+       if(target.community.Listed!=true&&target.Membership(p.User)==null){
+        Require(IsOperator(p),"Server is private.");
+        return target.EnterPlatform(p.User,Team(p),"Server browser / civilian",r.Code,"CIV");
+       }
+       return target.Join(p,r,civilian:true);
+      }
+      Require(IsOperator(p),"Platform staff required.");
+      if(Full(p)){r.Value="enterCAD";r.Text="Staff entry from server browser";return Platform(p,r);}
+      Require(Wire.Agencies.Contains(r.Agency),"Choose a department.");
+      return target.EnterPlatform(p.User,Team(p),"Server browser / "+r.Agency,r.Code,r.Agency);
+     }
      bool invite=r.Op=="joinServer";
+     if(invite){Rate("code:"+p.User,10);Rate("codes:"+ip,50);}
      var world=data.Worlds.FirstOrDefault(x=>invite?x.Invite==r.Access?.Trim().ToUpperInvariant():x.Id==r.Id);
      Require(world!=null,"No matching server. Check the join code.");
      return engines[world.Id].Join(p,r,false,invite);
@@ -293,7 +327,12 @@ public sealed class Hub:IDisposable {
       r.Op="gameKey";r.Key=Environment.GetEnvironmentVariable("ERLC_SERVER_KEY");
      }else{
       var next=Style(r.Server);var old=selected.community;
-      next.Id=old.Id;next.Logos=old.Logos;next.Artwork=old.Artwork;next.Invite=JoinCode(r.Value=="rotate"?"":r.Server.Invite,old.Id);
+      next.Id=old.Id;next.Logos=old.Logos;next.Artwork=old.Artwork;
+      next.Invite=old.Invite;next.Listed=old.Listed;
+      if(selected.OwnsAccess(check.View.Me)){
+       next.Invite=JoinCode(r.Value=="rotate"?"":r.Server.Invite,old.Id);
+       next.Listed=r.Server.Listed??old.Listed;
+      }else Require(r.Value!="rotate"&&string.IsNullOrEmpty(r.Server.Invite)&&r.Server.Listed==null,"Only the server owner can change access.");
       int index=data.Worlds.IndexOf(old);data.Worlds[index]=next;
       try{Commit();}catch{data.Worlds[index]=old;throw;}
       selected.RefreshName(next);return new Reply{Info="Server settings saved."};
@@ -307,11 +346,3 @@ public sealed class Hub:IDisposable {
  public void Dispose(){foreach(var e in engines.Values)e.Dispose();}
 }
 }
-
-
-
-
-
-
-
-

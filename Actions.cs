@@ -1,6 +1,8 @@
-﻿using System.Text.RegularExpressions;using System;using System.IO;using System.Linq;using System.Collections.Generic;namespace Aether {public partial class Engine { Board Snapshot(Member m){
+﻿using System.Text.RegularExpressions;using System;using System.IO;using System.Linq;using System.Collections.Generic;namespace Aether {public partial class Engine {
+ internal bool OwnsAccess(Member m)=>Wire.Admin(m)&&db.Users.FirstOrDefault()?.User.Name==m.Name;
+ Board Snapshot(Member m){
   bool civ=Wire.Civil(m),admin=Wire.Admin(m);
-  var b=new Board{Server=community==null?null:new Community{Name=community.Name,Color=community.Color,Id=community.Id,Departments=community.Departments,Artwork=community.Artwork,Invite=admin?community.Invite:""},Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
+  var b=new Board{Server=community==null?null:new Community{Name=community.Name,Color=community.Color,Id=community.Id,Departments=community.Departments,Artwork=community.Artwork,Listed=community.Listed,CanManageAccess=OwnsAccess(m),Invite=OwnsAccess(m)?community.Invite:""},Now=Wire.Now,Version=B.Version,Me=m,Scenario=admin?B.Scenario:0};
   b.SecondFactor=!String.IsNullOrEmpty(db.Users.FirstOrDefault(v=>v.User.Name==m.Name)?.Seed);if(admin)b.Members=db.Users.Select(candidate=>candidate.User).ToList();
   var visible=B.Calls.Where(c=>Wire.See(m,c)).ToList();
   b.Calls=visible.Where(c=>c.Closed==0).Concat(visible.Where(c=>c.Closed!=0).OrderByDescending(c=>c.Closed).Take(300)).ToList();
@@ -50,7 +52,7 @@
     if(!Sessions.TryGetValue(r.Token??"",out session)||session.Until<Wire.Now)return new Reply{Error="Session ended. Sign in again.",Expired=true};
     var m=session.Platform??db.Users.First(candidate=>candidate.User.Name==session.Name).User;
     if(session.Platform!=null)Check(r.Op!="enroll"&&r.Op!="confirm"&&r.Op!="unenroll","Use your normal membership to change two-step login.");Check(m.State=="Active","Account inactive.");
-    Heartbeat(session);
+    session.Seen=Wire.Now;Heartbeat(session);
     if(r.Op=="idPhoto"){
      var person=B.Records.FirstOrDefault(i=>i.Id==r.Id&&i.Agency=="CIV"&&i.Type=="Character"&&i.HasPhoto);
      Check(person!=null&&(Wire.Civil(m)?person.Owner==m.Name:Wire.Admin(m)||m.Department=="PD"||m.Department=="SO")&&person.Revision==r.Rev&&Sessions.ContainsKey(r.Token),"Photo unavailable.");
@@ -294,24 +296,3 @@
  }
 }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
