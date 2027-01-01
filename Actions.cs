@@ -28,7 +28,7 @@
  void Status(Unit candidate,string state){
   long t=Wire.Now;candidate.X=(int)candidate.Px(t);candidate.Y=(int)candidate.Py(t);
   if(practice&&state=="On scene"){candidate.X=candidate.ToX;candidate.Y=candidate.ToY;}
-  candidate.Start=candidate.End=0;candidate.State=state;if(state=="Available"||state=="Out of service"||state=="Off duty")candidate.Call="";candidate.Rev++;
+  candidate.Start=candidate.End=0;candidate.State=state;if(state=="Available"||state=="Out of service"||state=="Game crash"||state=="Off duty")candidate.Call="";candidate.Rev++;
  }
  void Tick(){
   bool changed=false;
