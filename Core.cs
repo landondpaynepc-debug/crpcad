@@ -29,7 +29,7 @@ public class Unit {
  public double Px(double t){return Axis(X,ToX,t);}
  public double Py(double t){return Axis(Y,ToY,t);}
 }
-public class Entry {public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
+public class Entry {public string MessageId,Sender;public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
 public class CivilPermit {public string Type,Number;public long Issued;}
 public class Card {
  public int Portrait,Revision;
@@ -48,6 +48,7 @@ public class Community {
  public string[] Departments;
 }
 public class Board {
+ public List<RadioShift> RadioRoster=new();
  public Community Server;
  public List<Clip> Clips=new List<Clip>();
  public long Version,Now,Scenario,Received;
@@ -69,11 +70,11 @@ public class Database {
  public List<Anchor> Anchors;
  public int Revision;
  public List<Credential> Users=new List<Credential>();public Board Data=new Board();public int Sequence;}
-public class Request {public string[] Identity;public string Photo;public int Portrait;public string CharacterId;public string[] Licenses;public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
+public class Request {public long ShiftStart;public string[] Identity;public string Photo;public int Portrait;public string CharacterId;public string[] Licenses;public Community Server;public string Email="",Account="";public string GameId="";public double WorldX,WorldZ;
  public string Access="",Code="",Op="",Token="",Name="",Pass="",Key="",Agency="",Role="",Id="",Unit="",Kind="",Address="",Text="",Value="",Zone="";
  public int Priority,X,Y,Rev,Crew;public long Version;
 }
-public class Reply {public Community[] Available;public string TeamRole;public bool PlatformAdmin;public string[] History;public int UploadOffset,BlockSize;public long ShiftStart,Elapsed;public ShiftTotal[] Ranking;public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
+public class Reply {public bool ShiftEnded; public string CommandTicket="";public Community[] Available;public string TeamRole;public bool PlatformAdmin;public string[] History;public int UploadOffset,BlockSize;public long ShiftStart,Elapsed;public ShiftTotal[] Ranking;public string Display="";public PlatformMember[] People;public bool Owner;public Community[] Servers;public string Error="",Token="",Info="";public Board View;public bool Expired;}
 public static class Wire {
  public static byte[] Write<T>(T obj){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,obj);return s.ToArray();}}
  public static T Read<T>(byte[] data){using(var s=new MemoryStream(data))return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(s);}
@@ -91,7 +92,7 @@ public static class Wire {
  public static string[] Agencies={"PD","SO","FIRE","DOT"};
  public static string[] Full={"Charlotte-Mecklenburg Police Department","Mecklenburg County Sheriff’s Office","Fire & Rescue","Transportation"};
  public static string[] Roles={"Field unit","Supervisor","Administrator"};
- public static string[] States={"Available","En route","On scene","Transport","Out of service"};
+ public static string[] States={"Available","En route","On scene","Transport","Busy","Out of service"};
  public static string[] Zones={"River City","High Rock Park","Springfield","Housing","Industrial","Farms"};
  public static string[] Kinds(string a){
   switch(a){
@@ -129,7 +130,7 @@ public static class Wire {
  }
 }
 class Reject:Exception {public Reject(string s):base(s){}}
-class Session {public long Seen=Wire.Now;public Member Platform;public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
+class Session {public string LinkedGameId="",PendingState="",CommandTicket="",CommandChannel="";public long CommandUntil;public long Seen=Wire.Now;public Member Platform;public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
 public partial class Engine:IDisposable {
  readonly object gate=new object();
  readonly Dictionary<string,Session> Sessions=new Dictionary<string,Session>();

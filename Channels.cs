@@ -37,6 +37,10 @@ public partial class Engine {
   }
   Log(m.Name,dept,id,voice?"PTT":"Radio",(String.IsNullOrEmpty(Sessions[r.Token].Sign)?(String.IsNullOrEmpty(m.Unit)?"":m.Unit+"  /  "):Sessions[r.Token].Sign+"  /  ")+txt);
   B.Log.Last().AudioId=key;
+  var session=Sessions[r.Token];
+  if(session.ShiftStart>0){
+   session.CommandTicket=Wire.RandomKey();session.CommandUntil=Wire.Now+15;session.CommandChannel=dept;
+  }
   return "";
  }
  readonly Dictionary<string,Tuple<string,long>> pending=new Dictionary<string,Tuple<string,long>>();
@@ -80,5 +84,3 @@ public partial class Engine {
  }
 }
 }
-
-

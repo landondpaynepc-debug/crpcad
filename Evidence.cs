@@ -20,7 +20,10 @@ public partial class Engine {
  }
  ShiftEntry ActiveShift(Session session)=>session.ShiftStart==0?null:db.Shifts.LastOrDefault(i=>i.End==0&&i.User==session.Name&&i.Start==session.ShiftStart);
  long FinishShift(Session session,string reason,bool stale=false){
-  var shift=ActiveShift(session);session.Sign=session.Dept="";session.ShiftStart=0;
+  var shift=ActiveShift(session);
+  if(shift!=null)MarkOffDuty(session);
+  session.LinkedGameId=session.PendingState=session.CommandTicket="";
+  session.Sign=session.Dept="";session.ShiftStart=0;
   if(shift==null)return 0;
   shift.End=stale?shift.Seen:Math.Max(Wire.Now,shift.Start);
   Log(shift.User,shift.Department,"","Clock out",shift.Callsign+" / "+reason+" / "+(shift.End-shift.Start)+" s");
@@ -47,7 +50,7 @@ public partial class Engine {
   Check(!Wire.Civil(m),"Staff sign-in required.");
   if(r.Op=="leaderboard")return Ranking(m,r);
   if(r.Op=="clockOut"){
-   Check(s.ShiftStart>0,"No active shift.");long elapsed=FinishShift(s,"Member clocked out");Save();return new Reply{Elapsed=elapsed};
+   Check(s.ShiftStart>0,"No active shift.");long elapsed=FinishShift(s,"Member clocked out");AutoDispatch();Save();return new Reply{Elapsed=elapsed};
   }
   if(r.Op=="duty"){
    Check(!Sessions.Values.Any(other=>other.Name==m.Name&&other.ShiftStart>0),"Already clocked in. Sign out of the other session or wait two minutes after disconnecting.");
@@ -55,10 +58,14 @@ public partial class Engine {
    var id=Required(r.Unit,12).ToUpperInvariant();
    Check(Regex.IsMatch(id,@"^[A-Z0-9][A-Z0-9\- ]{0,11}$"),"Enter a callsign using letters, numbers, spaces or hyphens.");
    Check(Wire.Dept(m,Choose(r.Agency,Wire.Agencies)),"Department access required.");
-   Check(!Sessions.Values.Any(other=>other.Name!=m.Name&&other.Until>Wire.Now&&other.Sign==id),"Callsign already in use.");
+   Check(!Sessions.Values.Any(other=>other.Name!=m.Name&&other.Until>Wire.Now&&Wire.IndexKey(other.Sign)==Wire.IndexKey(id)),"Callsign already in use.");
+   SyncRoster();
    s.Sign=id;s.Dept=r.Agency;s.ShiftStart=Wire.Now;
+   var unit=ShiftUnit(m,s);
+   if(unit==null)s.PendingState="Available";
+   else if(unit.State=="Off duty")Status(unit,"Available");
    db.Shifts.Add(new ShiftEntry{User=m.Name,Department=s.Dept,Callsign=id,Start=s.ShiftStart,Seen=s.ShiftStart});
-   Log(m.Name,s.Dept,"","Shift sign-on",id);Save();return new Reply{Info=id,ShiftStart=s.ShiftStart};
+   Log(m.Name,s.Dept,"","Shift sign-on",id);AutoDispatch();Save();return new Reply{Info=id,ShiftStart=s.ShiftStart};
   }
   if(B.Clips==null)B.Clips=new List<Clip>();
   var folder=Path.Combine(Path.GetDirectoryName(path),"Bodycam");
@@ -129,6 +136,3 @@ public partial class Engine {
  }
 }
 }
-
-
-

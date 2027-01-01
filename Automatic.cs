@@ -25,7 +25,7 @@ public partial class Engine {
   var active=B.Calls.FirstOrDefault(i=>i.Emergency&&i.Owner==m.Name&&i.Closed==0);
   if(active!=null)return "Panic already active  /  "+active.Id;
   Limit("panic:"+m.Name,4);
-  var u=B.Units.FirstOrDefault(i=>i.Department==s.Dept&&(practice?i.Id==s.Sign:!string.IsNullOrEmpty(m.PlayerKey)&&i.GameId==m.PlayerKey));
+  var u=ShiftUnit(m,s);
   bool fixedPoint=u!=null&&u.Located&&(practice||feed=="ONLINE")&&Wire.Zones.Contains(u.Zone);
   string addr=u!=null&&(practice||feed=="ONLINE")&&!string.IsNullOrWhiteSpace(u.Place)?u.Place:fixedPoint?u.Zone:"Location unavailable";
   var c=New(s.Dept,"PANIC  /  "+s.Sign,addr,"Emergency traffic. "+s.Sign+" requests immediate assistance. "+(fixedPoint?"Position source: "+u.Source:"No map fix. Confirm location by radio."),fixedPoint?(int)u.Px(Wire.Now):0,fixedPoint?(int)u.Py(Wire.Now):0,1,fixedPoint?u.Zone:Wire.Zones[0],m.Name);
@@ -47,15 +47,13 @@ public partial class Engine {
     .Where(u=>{var policy=B.Rules.First(x=>x.Agency==u.Department);
       if(!practice&&u.Department=="FIRE"&&u.Type=="Fire / EMS")return true;
       return u.Crew>=policy.Crew&&policy.Types.Split(',').Any(t=>string.Equals(t.Trim(),u.Type,StringComparison.OrdinalIgnoreCase));})
-    .OrderBy(u=>Wire.Distance(u,c)).ThenBy(u=>u.Id,StringComparer.Ordinal).FirstOrDefault();
+    .OrderBy(u=>Math.Pow(u.Px(Wire.Now)-c.X,2)+Math.Pow(u.Py(Wire.Now)-c.Y,2)).ThenBy(u=>u.Id,StringComparer.Ordinal).FirstOrDefault();
    if(unit==null)continue;
    Assign(c,unit);
-   Log("CRP Dispatch",unit.Department,c.Id,"Auto dispatch",unit.Id+"  /  P"+c.Priority+"  /  "+c.Kind+"  /  "+c.Address+"  /  "+(practice?"Training":unit.Source));
+   Log("Dispatch",unit.Department,c.Id,"Auto dispatch",unit.Id+"  /  P"+c.Priority+"  /  "+c.Kind+"  /  "+c.Address+"  /  "+(practice?"Training":unit.Source));
    changed=true;
   }
   return changed;
  }
 }
 }
-
-

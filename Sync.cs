@@ -129,7 +129,7 @@ public partial class Engine {
     Locate(u);next.Add(u);
     if(x!=u.X||y!=u.Y||source!=u.Source||place!=u.Place)dirty=true;
    }
-   db.Parked.Clear();B.Units=next;
+   db.Parked.Clear();B.Units=next;SyncShiftUnits();
    foreach(var m in db.Users.Select(x=>x.User).Where(m=>m.Role=="Field unit")){
     var match=next.FirstOrDefault(u=>u.GameId==m.PlayerKey&&u.Department==m.Department);
     m.Unit=match==null?"":match.Id;
@@ -140,6 +140,3 @@ public partial class Engine {
  }
 }
 }
-
-
-

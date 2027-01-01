@@ -6,8 +6,6 @@
  </PropertyGroup>
  <ItemGroup>
   <PackageReference Include="Npgsql" Version="10.0.2" />
-  <Compile Include="Core.cs;PostalIndex.cs;Hub.cs;Actions.cs;GameFeed.cs;Channels.cs;Sync.cs;Cloud.cs;Automatic.cs;Evidence.cs;SnapshotStore.cs" />
+  <Compile Include="Core.cs;PostalIndex.cs;Hub.cs;Actions.cs;GameFeed.cs;Channels.cs;Sync.cs;Cloud.cs;Automatic.cs;DispatchCodes.cs;Evidence.cs;SnapshotStore.cs" />
  </ItemGroup>
 </Project>
-
-

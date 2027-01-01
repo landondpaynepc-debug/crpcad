@@ -11,6 +11,7 @@
    b.Calls=b.Calls.Select(c=>new Incident{Id=c.Id,Time=c.Time,Agency=c.Agency,Address=c.Address,Kind=c.Kind,Detail=c.Detail,Dispatched=c.Dispatched,Closed=c.Closed}).ToList();
    return b;
   }
+  AddRadioRoster(b,m);
   if(B.Clips!=null)b.Clips=B.Clips.Where(c=>Review(m,c)).ToList();
   b.Feed=practice?"PRACTICE":feed;b.Received=received;b.Anchors=practice?0:db.Anchors.Count;
   var ids=new HashSet<string>(visible.Select(c=>c.Id));
@@ -27,7 +28,7 @@
  void Status(Unit candidate,string state){
   long t=Wire.Now;candidate.X=(int)candidate.Px(t);candidate.Y=(int)candidate.Py(t);
   if(practice&&state=="On scene"){candidate.X=candidate.ToX;candidate.Y=candidate.ToY;}
-  candidate.Start=candidate.End=0;candidate.State=state;if(state=="Available"||state=="Out of service")candidate.Call="";candidate.Rev++;
+  candidate.Start=candidate.End=0;candidate.State=state;if(state=="Available"||state=="Out of service"||state=="Off duty")candidate.Call="";candidate.Rev++;
  }
  void Tick(){
   bool changed=false;
@@ -65,6 +66,7 @@
     PurgeAudio();if(r.Op=="audio")return Receive(m,r);if(r.Op=="enroll"||r.Op=="confirm"||r.Op=="unenroll")return Security(m,r);
     if(!Wire.Civil(m)||r.Op=="create")SyncRoster();
     Tick();
+    if(r.Op=="dispatchCode")return DispatchCommand(m,session,r);
     if(r.Op=="gameKey"){
      Check(Wire.Admin(m)&&!practice,"Host administrator required.");
      Limit("game-key:"+m.Name,3);
@@ -80,7 +82,7 @@
      Limit("write:"+m.Name,100);
      info=r.Op=="panic"?Panic(m,session):Change(m,r);AutoDispatch();Save();
     }
-    return new Reply{View=Wire.Copy(Snapshot(m)),Info=info};
+    return new Reply{View=Wire.Copy(Snapshot(m)),Info=info,CommandTicket=r.Op=="voice"||r.Op=="radio"?session.CommandTicket:""};
    }
   }catch(Reject e){return new Reply{Error=e.Message};}
   catch(Exception){lock(gate){try{db=Wire.Read<Database>(File.ReadAllBytes(path));lastSerial=-1;}catch{Sessions.Clear();}return new Reply{Error="Request failed. Refresh and check host storage before retrying."};}}
@@ -254,11 +256,11 @@
    string old=u.Call;
    if(op=="status"){
     string state=Choose(r.Value,Wire.States);Check(state!="En route"&&((state!="On scene"&&state!="Transport")||u.Call!=""),"Assign this unit to a call first.");
-    Status(u,state);
+    ChangeUnitStatus(u,state);
    }else{
     Check(r.X>=0&&r.X<=1000&&r.Y>=0&&r.Y<=1000,"Invalid map position.");Check(u.Source!="ER:LC","This position is controlled by ER:LC.");u.X=r.X;u.Y=r.Y;u.Zone=District(u.X,u.Y);u.Source="Manual";u.Start=u.End=0;u.Rev++;
    }
-   if(old!=""){var previous=B.Calls.First(i=>i.Id==old);previous.Rev++;if(u.Call=="")previous.LastCleared=UnitIdentity(u);if(u.Call=="")previous.Routed=String.Join("|",(previous.Routed??"").Split('|').Where(t=>t!=u.Id));}
+   if(op=="position"&&old!="")B.Calls.First(i=>i.Id==old).Rev++;
    Log(n,u.Department,old,op=="status"?"Status":"Position",u.Id+" • "+(op=="status"?u.State:r.X+", "+r.Y)+" • "+(reason==""?"Manual update":reason));return "";
   }
   var c=B.Calls.FirstOrDefault(i=>i.Id==r.Id);
