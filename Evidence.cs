@@ -60,7 +60,7 @@ public partial class Engine {
    Check(Wire.Dept(m,Choose(r.Agency,Wire.Agencies)),"Department access required.");
    Check(!Sessions.Values.Any(other=>other.Name!=m.Name&&other.Until>Wire.Now&&Wire.IndexKey(other.Sign)==Wire.IndexKey(id)),"Callsign already in use.");
    SyncRoster();
-   s.Sign=id;s.Dept=r.Agency;s.ShiftStart=Wire.Now;
+   s.RosterId=Guid.NewGuid().ToString("N");s.Sign=id;s.Dept=r.Agency;s.ShiftStart=Wire.Now;
    var unit=ShiftUnit(m,s);
    if(unit==null)s.PendingState="Available";
    else if(unit.State=="Off duty")Status(unit,"Available");

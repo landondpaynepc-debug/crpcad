@@ -11,7 +11,7 @@ public class Member {public string TeamRole;public string PlayerKey="";public st
 public class Credential {public Member User;public string Hash,Salt,Seed; public long LastCode;}
 public class Incident {
  public string Id="",Agency="",Kind="",Address="",Detail="",Owner="",Outcome="",Zone="",Tasks="";
- public string PanicSign=""; public bool NoFix;
+ public string PanicSign=""; public bool NoFix,Signal100;
  public bool Emergency {get{return !string.IsNullOrEmpty(PanicSign);}}
  public string RequesterId="",LastCleared="";public List<string> Partners=new List<string>();
  public int Priority,Rev,X,Y,Alarm=1; public bool CivilianCall,Patched; public string Routed="";
@@ -29,7 +29,7 @@ public class Unit {
  public double Px(double t){return Axis(X,ToX,t);}
  public double Py(double t){return Axis(Y,ToY,t);}
 }
-public class Entry {public string MessageId,Sender;public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
+public class Entry {public bool Signal100;public string MessageId,Sender;public string AudioId;public long Time;public string Who="",Agency="",Call="",Action="",Text="";}
 public class CivilPermit {public string Type,Number;public long Issued;}
 public class Card {
  public int Portrait,Revision;
@@ -48,6 +48,7 @@ public class Community {
  public string[] Departments;
 }
 public class Board {
+ public List<Incident> Signals=new();
  public List<RadioShift> RadioRoster=new();
  public Community Server;
  public List<Clip> Clips=new List<Clip>();
@@ -130,7 +131,7 @@ public static class Wire {
  }
 }
 class Reject:Exception {public Reject(string s):base(s){}}
-class Session {public string LinkedGameId="",PendingState="",CommandTicket="",CommandChannel="";public long CommandUntil;public long Seen=Wire.Now;public Member Platform;public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
+class Session {public string RosterId="",LinkedGameId="",PendingState="",CommandTicket="",CommandChannel="";public long CommandUntil;public long Seen=Wire.Now;public Member Platform;public long ShiftStart;public string Sign="",Dept="";public string Name;public long Until;}
 public partial class Engine:IDisposable {
  readonly object gate=new object();
  readonly Dictionary<string,Session> Sessions=new Dictionary<string,Session>();

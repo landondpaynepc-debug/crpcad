@@ -7,7 +7,7 @@ namespace Aether {
 public static class DispatchCodes {
  // Shared by the local phrase recognizer, the guide, and the authoritative host.
  public static readonly Dictionary<string,string> Labels=new(){
-  ["10-0"]="Game Crash",["10-4"]="Affirmative",["10-6"]="Busy",["10-7"]="Out of Service",
+  ["10-0"]="Game Crash",["10-2"]="Receiving well",["10-4"]="Affirmative",["10-6"]="Busy",["10-7"]="Out of Service",
   ["10-8"]="In Service",["10-9"]="Repeat",["10-11"]="Traffic Stop",
   ["10-11 Clear Verbal"]="Clear Verbal",["10-11 Clear Citation"]="Clear Citation",["10-11 Clear Arrest"]="Clear Arrest",
   ["10-13"]="Shots Fired",["10-14"]="For Your Information",["10-15"]="One Detained",
@@ -40,8 +40,11 @@ public static class DispatchCodes {
  public static string Parse(string message,string sign){
   if(string.IsNullOrWhiteSpace(message)||string.IsNullOrWhiteSpace(sign)||message.Length>128)return null;
   string input=Regex.Replace(message.Trim().TrimEnd('.','!').ToUpperInvariant(),@"[\s,]+"," ");
-  var match=Regex.Match(input,
-   @"^(?:DISPATCH )?(?:UNIT )?([A-Z0-9][A-Z0-9 -]*?) (?:TO DISPATCH )?(?:SHOW ME |I AM |GOING )?(10[- ][0-9]{1,2}(?:[ -]+(?:(?:CODE )?(?:33|88)|CLEAR (?:VERBAL|CITATION|ARREST)))?|CODE[ -]*[59]|(?:PC|PENAL CODE|P C)?[ -]*[0-9]{3})$");
+  const string command=@"(10[- ][0-9]{1,2}(?:[ -]+(?:(?:CODE )?(?:33|88)|CLEAR (?:VERBAL|CITATION|ARREST)))?|CODE[ -]*[59]|(?:PC|PENAL CODE|P C)?[ -]*[0-9]{3})";
+  // A number by itself could be a callsign or postal. Require an explicit PC prefix.
+  if(!Regex.IsMatch(input,@"^[0-9]{3}$")&&Regex.IsMatch(input,"^"+command+"$"))
+   input=sign.ToUpperInvariant()+" "+input;
+  var match=Regex.Match(input,@"^(?:DISPATCH )?(?:UNIT )?([A-Z0-9][A-Z0-9 -]*?) (?:TO DISPATCH )?(?:SHOW ME |I AM |GOING )?"+command+"$");
   if(!match.Success||Wire.IndexKey(match.Groups[1].Value)!=Wire.IndexKey(sign))return null;
   string code=match.Groups[2].Value.Trim();
   if(code.StartsWith("10-")||code.StartsWith("10 ")){
@@ -86,7 +89,7 @@ public partial class Engine {
   foreach(var s in Sessions.Values.Where(s=>s.ShiftStart>0&&Wire.Dept(viewer,s.Dept))){
    var m=ShiftMember(s);if(m==null)continue;
    var u=ShiftUnit(m,s);
-   view.RadioRoster.Add(new RadioShift{Start=s.ShiftStart,Sign=s.Sign,Department=s.Dept,Unit=u?.Id??"",State=u?.State??s.PendingState,Self=s.Name==viewer.Name});
+   view.RadioRoster.Add(new RadioShift{Id=s.RosterId,Start=s.ShiftStart,Sign=s.Sign,Department=s.Dept,Unit=u?.Id??"",State=u?.State??s.PendingState,Self=s.Name==viewer.Name});
   }
  }
  void ChangeUnitStatus(Unit u,string state){
@@ -103,6 +106,19 @@ public partial class Engine {
   var m=ShiftMember(s);if(m==null)return;
   var u=ShiftUnit(m,s,true);
   if(u!=null)ChangeUnitStatus(u,"Off duty");
+ }
+ Reply CadStatus(Member actor,Session sender,Request r){
+  Check(sender.ShiftStart>0&&Wire.Dept(actor,r.Agency),"Clock in with department access first.");
+  var target=Sessions.Values.FirstOrDefault(x=>x.ShiftStart>0&&x.Sign==r.Unit&&x.Dept==r.Agency&&x.ShiftStart==r.ShiftStart&&x.RosterId==r.Id);
+  Check(target!=null&&(sender==target||Wire.Dispatch(actor)),"Unit unavailable or restricted. Select the unit again.");
+  var member=ShiftMember(target);
+  Check(member!=null&&ShiftUnit(member,target)==null&&target.PendingState==r.Key,"Unit changed. Refresh before retrying.");
+  Limit("write:"+actor.Name,100);
+  Check(r.Value=="Available"||r.Value=="Busy"||r.Value=="Out of service","Choose a CAD status that does not require an assignment.");
+  target.PendingState=r.Value;
+  Log(actor.Name,target.Dept,"","Status",target.Sign+" / "+r.Value+" / CAD only");
+  Save();
+  return new Reply{View=Wire.Copy(Snapshot(actor)),Info=target.Sign+" / "+r.Value};
  }
  Reply DispatchCommand(Member m,Session s,Request r){
   Check(!Wire.Civil(m)&&s.ShiftStart!=0&&Wire.Dept(m,s.Dept),"Clock in before reporting a code.");
@@ -126,35 +142,49 @@ public partial class Engine {
    if(u!=null){ChangeUnitStatus(u,state);s.PendingState="";}else s.PendingState=state;
   }
   string ack=sign+", copy "+code+". ";
-  if(DispatchCodes.Incidents.TryGetValue(code,out var kind)){
+  bool isStop=code=="10-11"||code.StartsWith("10-11 ");
+  bool lawOnly=isStop||code=="10-27"||code=="10-28"||code=="10-29";
+  // A valid report gets a radio reply even if dispatch cannot perform the action.
+  if(lawOnly&&dept!="PD"&&dept!="SO"){
+   answer=ack+"Law enforcement only. No change made.";
+  }else if((code=="10-97"||code=="10-23")&&assigned==null){
+   answer=ack+"No active assignment. Confirm your call with dispatch.";
+  }else if(code=="10-11"&&assigned!=null){
+   answer=ack+(assigned.Kind=="Traffic stop"?"Traffic stop already active. Advise plate and vehicle description.":"Clear your assignment before starting a traffic stop.");
+  }else if(code=="10-11"&&!mapped){
+   Set("Traffic stop");
+   answer=ack+"Traffic stop. Advise location, plate and vehicle description. No mapped event created.";
+  }else if(code.StartsWith("10-11 ")&&assigned==null&&(u?.State??s.PendingState)=="Traffic stop"){
+   Set("Available");answer=ack+DispatchCodes.Label(code)+". In service.";
+  }else if(code.StartsWith("10-11 ")&&(assigned?.Kind!="Traffic stop"||assigned.Agency!=dept||B.Units.Count(v=>v.Call==call)!=1)){
+   answer=ack+"Only your own active traffic stop can be cleared by radio.";
+  }else if(DispatchCodes.Incidents.TryGetValue(code,out var kind)){
    answer=sign+", copy penal code "+code+", "+kind+". "+(call!=""?"Added to your assigned call.":"Advise location and whether you need backup.");
   }else if(done){
    elapsed=FinishShift(s,"Radio "+code);
    answer=ack+DispatchCodes.Label(code)+". Signing you off.";
   }else if(DispatchCodes.Statuses.TryGetValue(code,out var state)){
-   if(code=="10-97"||code=="10-23")Check(assigned!=null,"No active assignment. Confirm your call with dispatch.");
    if(u==null||u.State!=state)Set(state);
    answer=ack+DispatchCodes.Label(code)+"."+(u==null?" CAD shift only. No linked unit.":"");
    if(code=="10-70"||code=="10-80")answer+=" Advise direction of travel and suspect description.";
-  }else if(code=="10-11"||code.StartsWith("10-11 ")){
-   Check(dept=="PD"||dept=="SO","Law enforcement only.");
+  }else if(isStop){
    if(code=="10-11"){
-    Check(assigned==null,"Clear your current assignment before starting a traffic stop.");
-    Check(mapped,"No current position. Use the traffic stop form to enter a location.");
     var stop=New(dept,"Traffic stop",place,sign+" reported a traffic stop by radio.",(int)u.Px(Wire.Now),(int)u.Py(Wire.Now),3,u.Zone,m.Name);
     Assign(stop,u);Status(u,"Traffic stop");call=stop.Id;
     answer=ack+"Traffic stop at "+place+". Advise plate and vehicle description.";
    }else{
-    Check(assigned?.Kind=="Traffic stop"&&assigned.Agency==dept&&B.Units.Count(v=>v.Call==call)==1,"Only your own active traffic stop can be cleared by radio.");
     assigned.Outcome=DispatchCodes.Label(code);assigned.Closed=Wire.Now;assigned.Patched=false;assigned.Routed="";assigned.Rev++;
     Status(u,"Available");Log(m.Name,dept,call,"Closed",assigned.Outcome);
-    answer=sign+", traffic stop closed. "+assigned.Outcome+". In service.";
+    answer=ack+"Traffic stop closed. "+assigned.Outcome+". In service.";
    }
   }else if(code=="10-99"){
-   string alert=Panic(m,s);
-   call=B.Calls.First(i=>i.Emergency&&i.Owner==m.Name&&i.Closed==0).Id;
+   Panic(m,s);
+   var emergency=B.Calls.First(i=>i.Emergency&&i.Owner==m.Name&&i.Closed==0);
+   if(!emergency.Signal100){emergency.Signal100=true;emergency.Rev++;}
+   call=emergency.Id;
    if(u?.State=="Available")Set("Busy");
-   answer=ack+"Officer in distress. "+alert+". "+location;
+   answer="Break, break. All units, 10-99. Signal 100 is in effect. Unit "+emergency.PanicSign+" / "+emergency.Agency+" in distress. "+
+    (emergency.NoFix?"Location unconfirmed. Advise location.":emergency.Address+".")+" Immediate assistance requested.";
   }else if(code.StartsWith("10-32")||code=="10-52"||code=="10-13"){
    bool ems=code=="10-52",shots=code=="10-13";
    string agency=ems?"FIRE":shots&&dept!="SO"?"PD":dept;
@@ -182,6 +212,7 @@ public partial class Engine {
   }else{
    string repeat=code=="10-9"?B.Log.LastOrDefault(l=>l.Action=="Dispatch reply"&&l.Sender==m.Name&&l.Agency==s.CommandChannel&&l.Time>=s.ShiftStart)?.Text:null;
    answer=ack+(code switch{
+    "10-2"=>"Receiving you loud and clear.",
     "10-4"=>"Affirmative.",
     "10-9"=>repeat??"No previous reply on this channel.",
     "10-14"=>"Go ahead with your information.",
@@ -198,18 +229,18 @@ public partial class Engine {
     _=>DispatchCodes.Label(code)+"."
    });
    if(code=="10-9"&&repeat!=null)answer=repeat;
-   if(code=="10-27"||code=="10-28"||code=="10-29")Check(dept=="PD"||dept=="SO","Law enforcement only.");
   }
   Log(m.Name,dept,call,"Radio code",sign+" / "+code);
   string replyCall=B.Calls.Any(c=>c.Id==call&&Wire.See(m,c))?call:"";
   Log("Dispatch",s.CommandChannel,replyCall,"Dispatch reply",answer);
+  B.Log.Last().Signal100=code=="10-99";
   B.Log.Last().Sender=m.Name;B.Log.Last().MessageId=Guid.NewGuid().ToString("N");
   AutoDispatch();Save();
   return new Reply{Info=answer,Elapsed=elapsed,ShiftEnded=done,View=Wire.Copy(Snapshot(m))};
  }
 }
 public class RadioShift {
- public string Sign,Department,Unit,State;
+ public string Id,Sign,Department,Unit,State;
  public long Start; public bool Self;
 }
 }

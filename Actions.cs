@@ -11,6 +11,9 @@
    b.Calls=b.Calls.Select(c=>new Incident{Id=c.Id,Time=c.Time,Agency=c.Agency,Address=c.Address,Kind=c.Kind,Detail=c.Detail,Dispatched=c.Dispatched,Closed=c.Closed}).ToList();
    return b;
   }
+  // Other departments receive only the current broadcast, never incident access or notes.
+  b.Signals=B.Calls.Where(c=>c.Signal100&&c.Emergency&&c.Closed==0&&!Wire.See(m,c)).Select(c=>
+   new Incident{Id=c.Id,Time=c.Time,Agency=c.Agency,PanicSign=c.PanicSign,Address=c.NoFix?"Location unconfirmed":c.Address,NoFix=c.NoFix,Signal100=true}).ToList();
   AddRadioRoster(b,m);
   if(B.Clips!=null)b.Clips=B.Clips.Where(c=>Review(m,c)).ToList();
   b.Feed=practice?"PRACTICE":feed;b.Received=received;b.Anchors=practice?0:db.Anchors.Count;
@@ -66,6 +69,7 @@
     PurgeAudio();if(r.Op=="audio")return Receive(m,r);if(r.Op=="enroll"||r.Op=="confirm"||r.Op=="unenroll")return Security(m,r);
     if(!Wire.Civil(m)||r.Op=="create")SyncRoster();
     Tick();
+    if(r.Op=="cadStatus")return CadStatus(m,session,r);
     if(r.Op=="dispatchCode")return DispatchCommand(m,session,r);
     if(r.Op=="gameKey"){
      Check(Wire.Admin(m)&&!practice,"Host administrator required.");
